@@ -44,6 +44,9 @@
   const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const money = value => Number(value).toLocaleString('en-US');
   const running = () => state?.job?.status === 'running';
+  // 2026-12-14 Trial: Xbox (VODKA emulator) saves on this PC are open (the engine's console says platform 'xbox'): no PS5,
+  // no pairing, no GarlicSaves; Upload is Write to Xbox (xboxWriteView), Restore original is Put back my original
+  const xbox = () => state?.console?.platform === 'xbox';
   const blocked = () => exited || quitting || pending || offline || running() || state?.network?.ok !== true;
   const subnetMismatch = () => state?.console?.sameSubnet === false;
   // Astra XO save limits (user build). The engine prices an upload by the bytes it sends (0.3.2): free when every save file is
@@ -58,9 +61,9 @@
   const uploadBlocked = () => blocked() || !deleted || subnetMismatch() || savesBlocked();
   const errorKey = () => `${state?.job?.id}:${state?.job?.error?.code}`;
   const activeError = () => localError || (state?.job?.status === 'error' && dismissedError !== errorKey() ? state.job.error : null);
-  const protectedTransfer = () => running() && ['console_connected','transferring'].includes(state.job.stage);
+  const protectedTransfer = () => running() && ['console_connected','transferring','xbox_writing'].includes(state.job.stage);
   function stepOf(s) {
-    if (s.job?.status === 'running') return ({pair:0,download:1,refresh_users:1,patch:2,swap_folder:2,friend:2,restore:3,upload:3})[s.job.kind] ?? 0;
+    if (s.job?.status === 'running') return ({pair:0,download:1,refresh_users:1,patch:2,swap_folder:2,friend:2,restore:3,upload:3,xbox_open:1,xbox_write:3,xbox_restore:3})[s.job.kind] ?? 0;
     if (s.job?.stage === 'uploaded' && s.job.status === 'done') return 3;
     if (!s.console || !s.paired) return 0;
     if (!s.hasSession) return 1;
@@ -444,7 +447,7 @@
   const KEY_WAITS = ['pair','download','refresh_users'];      // the steps that wait for the key (their buttons say why)
   function keyMode() {
     const g = state?.garlic, l = g?.login || {};
-    if (!g || exited || offline) return '';
+    if (!g || exited || offline || xbox()) return '';
     if (PHONE && g.hasKey && (l.status === 'pending' || l.status === 'error')) return '';   // a new key is the PC's business: the phone cannot close that card
     if (l.status === 'pending') return 'wait';
     // a login that did not finish: the engine's own (l.error) or a request the engine refused (keyUi.error), also on a PC that
@@ -1755,7 +1758,8 @@
   const FLOWS = {download:['connecting','need_power','reading_list','choose_account','downloading','decrypting','ready'],account:['decrypting','ready'],
     upload:['preparing','waiting_console','console_connected','transferring','uploaded'],patch:['patching','encrypting','importing','ready_to_upload'],
     pair:['pair_waiting_console','pair_reading','paired'],restore:['importing','ready_to_upload'],
-    refresh_users:['connecting','need_power','reading_list','ready'],swap_folder:['reading_list','decrypting','ready'],friend:['friend_get','friend_check','friend_backup','patching','encrypting','importing','ready_to_upload']};
+    refresh_users:['connecting','need_power','reading_list','ready'],swap_folder:['reading_list','decrypting','ready'],friend:['friend_get','friend_check','friend_backup','patching','encrypting','importing','ready_to_upload'],
+    xbox_open:['xbox_reading','ready'],xbox_write:['xbox_packing','xbox_writing','xbox_written'],xbox_restore:['xbox_packing','xbox_writing','xbox_written']};
   const STAGE_EN = {friend_get:'Getting your friend’s save',friend_check:'Checking the save',friend_backup:'Backing up your save',connecting:'Connecting to the PS5',need_power:'Waiting for the power button',reading_list:'Reading the save list',choose_account:'Choosing the console user',downloading:'Downloading saves',decrypting:'Decrypting saves',ready:'Ready to edit',preparing:'Preparing the upload',waiting_console:'Waiting for the PS5 transfer',console_connected:'PS5 connected',transferring:'Sending saves',uploaded:'Upload complete',patching:'Applying changes',encrypting:'Encrypting',importing:'Packing for upload',ready_to_upload:'Ready to upload',pair_waiting_console:'Waiting for pairing on the PS5',pair_reading:'Reading pairing',paired:'Paired'};
   function elapsedText(j) { const sec = Math.max(0,Math.floor(Date.now() / 1000 - (j.started || Date.now() / 1000))); const p2 = n => String(n).padStart(2,'0'); return sec >= 3600 ? `${Math.floor(sec / 3600)}:${p2(Math.floor(sec / 60) % 60)}:${p2(sec % 60)}` : `${Math.floor(sec / 60)}:${p2(sec % 60)}`; }
   function timeline(j) {
@@ -1797,6 +1801,7 @@
     else if (st === 'uploaded' && j.status === 'done') c = ['check','Done — load the save in GTA VI','The PS5 restarts once; then load the top save. For the next user press Edit again.'];
     else if (!state.hasSession) c = ['download','Download the save','Have the user save in GTA VI and return to the PS5 home screen, then press Download.'];
     else if (state.readyToUpload && editAgain) c = ['edit','Change, then prepare again','Pick another save to change it too, or change this one again. Every prepared save goes up in one upload. Or press Go to upload.'];
+    else if (state.readyToUpload && xbox()) c = ['upload',t('xbCoachT'),t('xbCoachD')];
     else if (state.readyToUpload && v6Off() && (state.ipv6.last === 'restart' || !state.ipv6.fix)) c = ['upload',t(state.ipv6.last === 'restart' ? 'v6Restart' : 'noIpv6'),state.ipv6.last === 'restart' ? '' : t('v6HandOther')];   // 0.9.1: first this, then delete (0.9.2: only what the upload cannot do by itself)
     else if (state.readyToUpload) c = ['upload','Delete, then upload','On the PS5 delete this account’s GTA VI saves, tick the box below, then press Upload.'];
     else c = changeCount() ? ['edit','Review, then prepare','Check the list of changes, then press Prepare changes.'] : ['bolt','Pick what to change','Pick a category, then press Prepare changes.'];
@@ -1991,12 +1996,14 @@
   function consoleCard() {
     const c = state?.console;
     if (!c) return `<div class="side-group"><div class="side-title">${esc(t('device'))}</div><div class="side-card"><span class="muted small">No PS5 selected yet</span></div></div>`;
+    if (xbox()) { const x = state.xbox || {}, off = pending || running();
+      return `<div class="side-group"><div class="side-title">${esc(t('device'))}</div><div class="side-card xbox-side"><div class="console-row">${icon('console')}<div><strong>${esc(t('xbTitle'))}</strong><small>${esc(tv('xbSaves',{n:money(x.slots || 0)}))}</small></div></div><span class="chip"><em class="trial-chip">${esc(t('trialTag'))}</em></span>${button(t('xbReread'),'xbox_open','small-btn ghost',off,'id="xbox-reread"')}${x.canRestore ? button(t('xbRestore'),'restore','small-btn ghost',off,'id="xbox-restore-side"') : ''}${button('Change PS5','changeConsole','small-btn ghost',off)}</div></div>`; }
     return `<div class="side-group"><div class="side-title">${esc(t('device'))}</div><div class="side-card"><div class="console-row">${icon('console')}<div><strong>${esc(c.name)}</strong><small class="mono">${esc(c.host)}</small></div></div><span class="chip ${state.paired ? 'ok' : ''}"><span class="dot"></span>${esc(state.paired ? t('paired') : t('unpaired'))}</span>${button('Change PS5','changeConsole','small-btn ghost',pending || running())}</div></div>`;
   }
   function garlicCard() {
     // the key's state only: getting a key happens in the key card on the page (keyCard)
     const g = state?.garlic;
-    if (!g) return '';
+    if (!g || xbox()) return '';
     const chip = PHONE && g.hasKey ? `<span class="chip ok">${icon('key')}${esc(t('keyReady'))}</span>` : g.login?.status === 'pending' && !g.login.approved ? `<span class="chip warn"><span class="dot"></span>${esc(t('keyWaiting'))}</span>`
       : g.hasKey ? `<span class="chip ok">${icon('key')}${esc(t('keyReady'))}</span>` : `<span class="chip warn">${icon('key')}${esc(t('keyMissing'))}</span>`;
     const change = g.hasKey && !PHONE && !['wait','error'].includes(keyMode()) ? `${button(t('keyChange'),'garlicLogin','small-btn ghost',pending || offline || running(),'id="key-change"')}<small class="muted key-change-hint">${esc(t('keyChangeHint'))}</small>` : '';
@@ -2010,7 +2017,7 @@
   const accVer = a => !a || a.noSave || !(state?.accounts || []).some(b=>b !== a && !b.noSave && b.owner === a.owner) ? '' : String(a.region || a.title || '');
   const accSaved = (a, day) => (accVer(a) ? accVer(a) + ' · ' : '') + (a?.saved ? 'GTA VI saved ' + gameTime(a.saved, day) : 'GTA VI save');   // 2026-12-12: the PS5's clock
   function accountCard() {
-    if (!state?.console || !state.paired) return '';
+    if (!state?.console || !state.paired || xbox()) return '';
     const u = state.user, cur = (state.accounts || []).find(accOpen);
     const off = pending || running() || exited || offline;
     const body = u ? `<div class="console-row"><span class="acct-avatar" aria-hidden="true">${esc(String(u.name || '?').slice(0,1).toUpperCase())}</span><div><strong>${esc(u.name)}</strong><small>${esc(cur ? accSaved(cur, true) : 'GTA VI save')}</small></div></div>${state.readyToUpload ? '<span class="chip warn"><span class="dot"></span>Not uploaded yet</span>' : ''}` : `<span class="muted small">${esc(t('abNone'))}</span>`;
@@ -2019,7 +2026,7 @@
   // 0.6.3, the owner: "if someone want to switch account its not visible for him at all ... and better fonts!" A bar on top
   // of every step page: whose PSN account is open (or that none is), and one big Switch account / Choose account button.
   function acctBar() {
-    if (PHONE || view || exited || !state?.console || !state.paired) return '';
+    if (PHONE || view || exited || !state?.console || !state.paired || xbox()) return '';
     const u = state.user, cur = (state.accounts || []).find(accOpen), off = pending || running() || offline;
     const saved = cur?.saved || accVer(cur) ? ` <i>· ${esc(accSaved(cur, true))}</i>` : '';
     const who = u ? `<span class="ab-avatar" aria-hidden="true">${esc(String(u.name || '?').slice(0,1).toUpperCase())}</span><span class="ab-text"><small>${esc(tv('abPsn',{ps5:state.console.name || 'PS5'}))}</small><b>${esc(u.name)}${saved}</b></span>`
@@ -2132,7 +2139,7 @@
   const GO_TITLE = ['', 'Switch account or download again', 'Back to editing', 'Go to upload'];
   function canGo(i, step) {
     if (i === step || !state || exited || offline || pending || running()) return false;
-    if (i === 1) return !!(state.console && state.paired);
+    if (i === 1) return !!(state.console && state.paired) && !xbox();
     if (i === 2) return !!state.hasSession;
     if (i === 3) return !!state.readyToUpload;
     return false;
@@ -2153,7 +2160,17 @@
     return subnetMismatch() && [0,1,3].includes(step) ? `<div class="banner subnet-warning" id="subnet-warning" role="alert"><span aria-hidden="true">⚠</span><p>${esc(t('subnetWarning'))}</p></div>` : '';
   }
   function connectView() {
-    return heading(t('connectTitle'),t('connectDesc'),0)+`<div class="card-body"><div class="empty-visual radar">${ps5Art('idle')}</div><p class="muted small">${esc(searched && !consoles.length ? t('noConsoles') : t('searchHint'))}</p>${consoles.map((c,i)=>`<button type="button" class="btn device-option" data-action="console" data-index="${i}" ${pending || offline || running() ? 'disabled' : ''}><span>${esc(c.name)}<small class="mono">${esc(c.host)}</small></span><span>${esc(t('selectConsole'))} →</span></button>`).join('')}<div class="actions">${button(searched ? t('searchAgain') : t('search'),'discover','primary',pending || offline || running())}</div><details class="manual" id="manual"><summary>${esc(t('manual'))}</summary><form id="ip-form"><label class="screen-reader" for="ip">${esc(t('ip'))}</label><input class="text-input mono" id="ip" name="ip" placeholder="192.168.1.20" inputmode="decimal" autocomplete="off" required ${pending || offline || running() ? 'disabled' : ''}><button class="btn" type="submit" ${pending || offline || running() ? 'disabled' : ''}>${esc(t('selectConsole'))}</button></form><p id="ip-error" class="inline-error" role="alert"></p></details></div>`;
+    return heading(t('connectTitle'),t('connectDesc'),0)+`<div class="card-body"><div class="empty-visual radar">${ps5Art('idle')}</div><p class="muted small">${esc(searched && !consoles.length ? t('noConsoles') : t('searchHint'))}</p>${consoles.map((c,i)=>`<button type="button" class="btn device-option" data-action="console" data-index="${i}" ${pending || offline || running() ? 'disabled' : ''}><span>${esc(c.name)}<small class="mono">${esc(c.host)}</small></span><span>${esc(t('selectConsole'))} →</span></button>`).join('')}<div class="actions">${button(searched ? t('searchAgain') : t('search'),'discover','primary',pending || offline || running())}</div><details class="manual" id="manual"><summary>${esc(t('manual'))}</summary><form id="ip-form"><label class="screen-reader" for="ip">${esc(t('ip'))}</label><input class="text-input mono" id="ip" name="ip" placeholder="192.168.1.20" inputmode="decimal" autocomplete="off" required ${pending || offline || running() ? 'disabled' : ''}><button class="btn" type="submit" ${pending || offline || running() ? 'disabled' : ''}>${esc(t('selectConsole'))}</button></form><p id="ip-error" class="inline-error" role="alert"></p></details>${xboxCard()}</div>`;
+  }
+  // 2026-12-14 Trial: Xbox (VODKA emulator) saves on this PC, no PS5 (engine/xbox_saves.py); not on the phone (PC folders)
+  function xboxCard() {
+    const x = state?.xbox || {};
+    if (PHONE || x.available === false) return '';
+    return `<div class="instruction xbox-card" id="xbox-card"><strong>${icon('console')}${esc(t('xbTitle'))} <em class="trial-chip">${esc(t('trialTag'))}</em></strong><span>${esc(t(x.dataFound === false ? 'xbNotFound' : 'xbDesc'))}</span><div class="actions">${button(t('xbOpen'),'xbox_open','ghost',pending || offline || running(),'id="xbox-open"')}</div></div>`;
+  }
+  // Write to Xbox: what goes, that VODKA must be closed, that each save folder is copied first (no PS5 steps)
+  function xboxWriteView() {
+    return heading(t('xbWriteTitle'),t('xbWriteDesc'),3)+`<div class="card-body">${preparedList() ? `<div class="manifest">${preparedList()}</div>` : ''}<div class="mission-steps"><div class="instruction"><div class="instruction-number">01</div><span><strong>${esc(t('xbQuit'))}</strong><small>${esc(t('xbQuitWhy'))}</small></span></div><div class="instruction"><div class="instruction-number">02</div><span><strong>${esc(t('xbBackupLine'))}</strong></span></div></div><div class="actions">${button('← Back to edit','editAgain','ghost back-btn',blocked())}${button(t('xbRestore'),'restore','ghost',blocked(),'id="xbox-restore"')}<em class="trial-chip">${esc(t('trialTag'))}</em>${button(t('xbWrite')+' →','xbox_write','primary',blocked(),'id="xbox-write"')}</div></div>`;
   }
   // Pair and Download wait for the GarlicSaves key: the button is off and the reason stands beside it (the key card is above).
   function pairView() {
@@ -5661,7 +5678,7 @@
   }
   function editView() {
     const slots = newestFirst(state.slots || []), slot = currentSlot(), newest = latest(slots.filter(s=>!s.locked && !autoHidden(s))) || {};   // review 2026-12-12: of the saves listed (a newer hidden Autosave took Latest off all)
-    if (!slot) return heading(t('moneyTitle'),t('noSlots'),2)+`<div class="card-body">${button(t('redownload'),'download','primary',blocked() || needKey())}</div>`;
+    if (!slot) return heading(t('moneyTitle'),t('noSlots'),2)+`<div class="card-body">${xbox() ? button(t('xbReread'),'xbox_open','primary',blocked()) : button(t('redownload'),'download','primary',blocked() || needKey())}</div>`;
     const common = slot.items.filter(i=>i.kind !== 'other' && !HIDDEN_KINDS.has(i.kind)), advanced = slot.items.filter(i=>i.kind === 'other'), accs = state.accounts || [];
     // every account on the PS5 at the last download: pick one, then any of its saves; no-save accounts are shown, not pickable
     const accountDd = accs.length > 1 ? dropdown('account',`PSN accounts on ${state.console?.name || 'the PS5'}`,accs.map((a,i)=>a.noSave ? {value:'none:'+a.owner,title:a.name,sub:(a.new ? 'New account' : 'On this PS5')+' · no GTA VI save yet',badge:'No save',badgeClass:'warn',disabled:true} : {value:String(a.entryId),title:a.name,sub:(a.saved || accVer(a) ? accSaved(a) : '')+(a.downloaded === false ? ' · click to download' : ''),badge:a.new ? 'New account' : i === 0 ? 'Last played' : ''}),String(accs.find(accOpen)?.entryId ?? ''),'pickAccount',blocked())+`<p class="muted small account-note">${accs.length} ${accs.length === 1 ? 'account' : 'accounts'} on the PS5 at your last download. Added or removed one? ${button('Download again','download','link-btn',blocked() || needKey())} to refresh the list.</p>` : '';
@@ -5878,6 +5895,11 @@
   }
   function recovery(error) {
     const code = error.code;
+    if (xbox() || /^xbox_/.test(state?.job?.kind || '')) {      // Xbox (VODKA): read again, back to the editor, or retry
+      if (['xbox_stale','save_download_old','no_session','save_layout_changed','save_verify_failed'].includes(code)) return ['xbox_open','xbReread'];
+      if (['xbox_mode','no_change','nothing_to_upload','save_unreadable'].includes(code)) return ['dismiss','returnEdit'];
+      if (state?.job?.kind === 'xbox_restore') return ['restore','retry'];
+    }
     if (['not_paired','console_rejected','pair_failed'].includes(code)) return ['pair','goPair'];
     if (/^save_(layout_changed|verify_failed|stale_item|download_old)$/.test(code) || code === 'no_session') return ['download','redownload'];
     if (code === 'save_unreadable') return ['dismiss','returnEdit'];   // Save Swap's source does not read: choose another save (downloading again cannot help)
@@ -6101,7 +6123,7 @@
     else if (!state.console) body = connectView();
     else if (!state.paired) body = pairView();
     else if (!state.hasSession) body = downloadView();
-    else body = state.readyToUpload && !editAgain ? uploadView() : editView();
+    else body = state.readyToUpload && !editAgain ? (xbox() ? xboxWriteView() : uploadView()) : editView();
     const networkBanner = !exited && !offline && state && state.network?.ok !== true ? `<div class="banner ${state.network == null ? 'info' : ''}" role="alert"><span>${esc(state.network == null ? t('networkUnknown') : t(state.network.down ? 'networkDown' : 'networkBad'))}</span>${button(state.network == null ? t('networkCheck') : t('networkRetry'),'network','small-btn',pending || offline || running())}</div>` : '';
     if (screenKey !== lastScreen) { lastScreen = screenKey; enterAt = Date.now(); }
     let entering = Date.now() - enterAt;
@@ -6178,7 +6200,7 @@
       if (keyUi.error && now && ((['pending','done'].includes(now.login?.status) && now.login.status !== was?.login?.status) || (now.hasKey && was?.hasKey === false))) keyUi.error = ''; }
     if (state?.job && next.job && state.job.id === next.job.id && state.job.status === 'running' && ['error','cancelled'].includes(next.job.status) && next.job.kind === 'download') cm.dlWant = false;
     if (!MOCK && state?.job && next.job && state.job.id === next.job.id && state.job.status === 'running' && next.job.status === 'done') {
-      const done = {download:'Saves ready to edit',refresh_users:'User list updated',account:'Account loaded',patch:'Changes prepared — ready to upload',upload:'Upload complete',pair:'PS5 paired',restore:'Originals ready to upload',swap_folder:'Saves from the folder added to Save Swap'}[next.job.kind];
+      const done = {download:'Saves ready to edit',refresh_users:'User list updated',account:'Account loaded',patch:'Changes prepared — ready to upload',upload:'Upload complete',pair:'PS5 paired',restore:'Originals ready to upload',swap_folder:'Saves from the folder added to Save Swap',xbox_open:t('xbOpened'),xbox_write:t('xbWritten'),xbox_restore:t('xbRestored')}[next.job.kind];
       // 2026-12-08 owner: "when he download it to upload it, it will not send him to editor! it will get him back to the community
       // save share to click it": a download started from Share a save comes back there, its saves on top
       // 1.0.3 Restore my saves: its Download is done, so Save Swap opens with the saves this PC kept, its line on top; its
@@ -6349,6 +6371,7 @@
     const map = {discover:'connect',console:'pair',pair:'pair_waiting_console',download:'connecting',refresh_users:'connecting',patch:'patching',swap:'patching',swap_many:'patching',upload:'preparing',restore:'restore',account:'edit'};
     if (action === 'network') { localError = null; dismissedError = errorKey(); state.network = {ok:true,proxy:false}; render(); return; }
     if (action === 'ipv6_on') { state.ipv6 = {...state.ipv6,ok:true,fix:false,windows:false,last:'on'}; render(); return; }
+    if (/^xbox_/.test(action)) { toast('Demo: the Xbox (VODKA) saves on this PC would be read or written here'); return; }   // 2026-12-14 Trial: no demo Xbox scene
     if (action === 'cancel') { setScenario({pair:'pair',download:'download',patch:'edit',upload:'upload',restore:'upload'}[state.job.kind] || 'edit'); return; }
     if (map[action]) {
       const sameSubnet = state?.console?.sameSubnet;
@@ -6368,7 +6391,11 @@
     if (running() && !['cancel','choose_account','ipv6_on'].includes(action)) return;
     if (action === 'cancel' && protectedTransfer()) return;
     if (['swap','swap_many'].includes(action) && upOld()) { upLead(); return; }   // 2026-12-12: after an Upload, a new download first (Save Doctor: doctorFix)
-    if (!['network','discover','console','cancel','forget_account','ipv6_on'].includes(action) && state?.network?.ok !== true) return;
+    if (!['network','discover','console','cancel','forget_account','ipv6_on','xbox_open'].includes(action) && state?.network?.ok !== true) return;
+    if (action === 'xbox_open') {   // 2026-12-14: reading the Xbox saves starts a new session: say what is dropped or lost first
+      if (xbox() && state?.xbox?.written && !window.confirm(t('xbRereadAsk'))) return;
+      if ((state?.readyToUpload || changeCount() > 0) && !window.confirm(t('xbDropAsk'))) return;
+    }
     if (action === 'upload' && (!deleted || subnetMismatch() || savesBlocked())) { localError = null; dismissedError = errorKey(); render(); return; }
     if (KEY_WAITS.includes(action) && needKey()) return;   // no GarlicSaves key yet: the key card comes first (the buttons say so)
     if (action === 'patch') {

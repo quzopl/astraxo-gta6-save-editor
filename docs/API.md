@@ -33,8 +33,10 @@ UI 的工作方式：**每秒轮询一次 `GET /api/state`，按返回内容渲�
     }
   ],
   "version": "0.1.0",            // 程序版本，页脚显示
+  "xbox": {"available": true, "dataFound": true, "gameFound": true, "on": false, "user": null, "slots": 0,
+           "written": false, "canRestore": false},   // 试用：这台电脑上的 Xbox（VODKA 模拟器）存档，见「Xbox（VODKA 模拟器）存档」
   "job": {
-    "id": 3, "kind": "download",          // pair | download | patch | restore | upload
+    "id": 3, "kind": "download",          // pair | download | patch | restore | upload | xbox_open | xbox_write | xbox_restore
     "status": "running",                  // idle | running | done | error
     "stage": "need_power",                // 见下表
     "needPower": true,                    // true 时提示用户去按主机电源键
@@ -67,6 +69,8 @@ UI 的工作方式：**每秒轮询一次 `GET /api/state`，按返回内容渲�
 | `/api/patch` | `{"slot":"sdimg_SAVEDATASARC0001","changes":[{"inv":0,"idx":329,"value":5000,"newValue":85000}]}` | 改金额 → 加密 → 放入传输库。`value` 必须是 state 里的旧值 |
 | `/api/restore` | 无 | 把原档放回传输库（之后再 upload 就是恢复）。0.3.2 复查起按内容放回：先放回标成已修改的槽位，再把传输库里和 orig\ 副本不一样的其他存档文件也放回（在编辑器外被改过的，或某次修改导入到一半失败、槽位没标成已修改的），每放回一个，“查看详情”里记一行 Restore original: 文件名 was not the downloaded file; put back。之后上传 PS5 自己的文件就免费。没有 orig\ 副本、或传输库里没有的文件不动 |
 | `/api/upload` | 无 | 启动上传任务，等主机来取 |
+| `/api/xbox_open` | 无 | 试用：读取这台电脑上 VODKA 模拟器的剧情存档，开一个 Xbox 会话（任务 kind `xbox_open`），见「Xbox（VODKA 模拟器）存档」 |
+| `/api/xbox_write` | 无 | 试用：Xbox 会话里的“上传”：把准备好的存档写回 VODKA（任务 kind `xbox_write`）。没有准备好的修改时 409 `nothing_to_upload` |
 | `/api/cancel` | 无 | 中止当前任务 |
 | `/api/quit` | 无 | 退出程序（界面上的「退出」按钮用）。传输进行中会返回 409 `busy` |
 | `/api/wardrobe_list` | `{"slot":"sdimg_SAVEDATASARC0001","inv":0}` | 一个角色的全部衣服，见下面「0.4.0」 |
@@ -242,6 +246,20 @@ GarlicSaves 为正在运行的任务解密（下载、切换账号、重启后�
 
 `logs\unlocks.log`：每次解密或加密记一行，例如 decrypt ok | 2 saves, 28.0 MB | 140.9 s | first: made 23.0, start 23.3, fetch 39.8, left 135.9 | backup: asked 102.5, made 124.5, start 125.1, fetch 128.7, work 132.3, return 135.9, done 135.9 | result 5.0 s。依次是：decrypt 或 encrypt 和结果（ok，或 failed: 加原因：job failed、timed out、no answer、key refused、rate limited、too large、job not made、result not fetched 即取结果本身失败、bad result 即取到的不是 ZIP、不安全或不是存档、no key、error），存档个数和大小，总用时；第一个任务和备用任务每一步第一次出现的时刻（从开始发文件算起的秒数：made、queued、start、fetch、work、return，然后 done 即用了它的结果、failed、lost 即连续 3 次且至少 60 秒没有可用回答、left 即不再查询）；备用任务一栏是 no、no 加不发的原因（still queued、slow line、too late、rate limit、recent backup、job left）、asked 时刻加 refused（GarlicSaves 或它前面的页面拒绝了）或 no answer（没有回答：GarlicSaves 可能已经建出了任务），或 asked 时刻加它的各步；最后是取结果用了多久。只记固定的词和数字：没有任务编号、密钥、路径、文件名、账号名，也没有 GarlicSaves 自己的文字。和 keys.log 一样每行前面是时间和 engine=<pid>，超过 1 MB 时改名为 .1 再重新写。没有 GarlicSaves 密钥时不记。
 
+## Xbox（VODKA 模拟器）存档（试用，2026-12-14）
+
+不用 PS5、不用 GarlicSaves：编辑这台电脑上 VODKA 模拟器里的 GTA VI 剧情存档（engine/xbox_saves.py）。只在 Windows 上。
+
+- 位置：VODKA 启动器的设置 %APPDATA%\app.skuza.vodka\launcher-config.json 里的 paths.dataDir（数据文件夹）和 paths.gameDir（游戏文件夹，里面有 game_scarlett_master.exe）。环境变量 GSE_XBOX_DATA（数据文件夹）和 GSE_XBOX_GAME（游戏文件夹或 exe）优先。
+- 存档：<数据文件夹>\7952987A\saves\<用户>\<容器>\SARCnnnn~<哈希>\v<N>\，里面 0（存档）、1（存档头）、manifest，新版本还有 blobs（个数）。和 VODKA 一样，每个存档只用编号最大、而且完整的那个版本文件夹（manifest 读得通、blobs 个数对得上、文件夹名就是名字算出来的、每个文件都在）。只有名字是 SARCnnnn、而且 0 的 ASAV 头是剧情存档的才算；Player~ 和 SettingsProfileSettings~ 不算。有几个 VODKA 用户时用有剧情存档、最后存过档的那个。
+- 加密用游戏自己的代码（engine/xbox_crypt.py 映射玩家自己的游戏 exe），所以总在单独的辅助进程里跑（main.py --mod xbox_crypt unpack|pack …，回一行 JSON），从不在编辑器进程里跑。辅助进程自己停掉（没有回答，或 failed）时最多再跑两次；拒绝（MAC、另一个游戏版本）不重跑。
+- POST /api/xbox_open（在 no_console 检查之前，没选 PS5 也能用）：任务 stage 依次 xbox_reading → ready。成功后 state.console 是 {"host": "", "name": "Xbox (VODKA)", "hostId": "xbox-vodka", "firmware": "", "ps5Pro": false, "platform": "xbox"}，paired 为 true，network 在 state 里显示为 ok（只在返回给页面的副本里，GarlicSaves 的真实状态不变），user 是 {"id": "xbox:<VODKA 用户>", "name": "Xbox (VODKA)"}，accounts 为空。不写 last_console.json，所以重启后不会自动接上；重启后再按一次读取即可。会话文件夹 consoles\xbox-vodka\sessions\<YYYYmmdd-HHMMSS>\：xbox\SARCnnnn\（读到的版本文件夹的原样副本）和 SARCnnnn.jsav（当时的 JSAV）、dec\SARCnnnn\SARCnnnn（编辑的 JSAV）、account.json（platform xbox、用户、容器，src 是 VODKA 现在的版本：相对数据文件夹的路径、版本号、每个文件的 sha256；orig 是读取时的）、decrypted。页面拿不到任何完整路径。
+- 槽位和 PS5 的一样（file 和 inner 都是 SARCnnnn，subtitle 和 menuTitle 是 ASAV 头里的标题，menuSaved 是头里的时间，progress 先看存档的统计，没有再用头里的百分比），另加 platform: xbox。所有编辑功能照常；准备（Prepare）不经过 GarlicSaves 和传输库（没有 encrypting、importing），之后 readyToUpload 为 true。
+- POST /api/xbox_write：任务 stage 依次 xbox_packing → xbox_writing → xbox_written。VODKA（vodka.exe、vodka-official.exe、vodka-launcher.exe）在运行时拒绝（xbox_running，detail 列出程序名）。每个准备好的存档：它的最新完整版本和每个文件的 sha256 必须还是读取（或上次写入）时的，否则 xbox_stale（游戏之后又存过档，什么都不写）；用游戏代码打包；整个版本文件夹先复制到 DATA\xbox_backups\<YYYYmmdd-HHMMSS>\<用户>\<容器>\<存档文件夹>\v<N>\（从不覆盖，只保留最新的 30 组，写完才清理）；然后像 VODKA 自己提交存档那样写一个新版本：在旁边建 v<N+1>.new（N 是那里最大的版本号，坏的也算），放进新的 0 和 1、复制 manifest 和 blobs，每个文件都刷到磁盘；读回：文件的 sha256 必须是打包出来的、manifest 完整，辅助进程把新的 0 解开必须正好是编辑的 JSAV；提交前再查一次存档没变、VODKA 没在运行；最后一次重命名成 v<N+1>。原来的 v<N> 从不改动（VODKA 以后自己删掉它）。提交前任何一步失败都删掉 v<N+1>.new，存档保持原样，并报错（xbox_verify_failed、xbox_write_failed、xbox_helper_failed、xbox_running）；中途停掉只会留下 v<N+1>.new，VODKA 一看到就删。提交后读不回时把 v<N+1> 拿掉（xbox_verify_failed），拿不掉时 xbox_restore_failed。查不了 VODKA 是否在运行时（进程列表读不出）拒绝：xbox_running_unknown。存档的 JSAV 大于 4 MiB（或游戏自己在这个存档里写过的更大的大小）时拒绝：file_too_big。备份组在确认第一个存档没变之后才建，没有文件的备份组会被删掉、不算进 30 组。写成功的存档马上记进 account.json 的 src（新的相对路径、版本号、sha256；记不下来时 xbox_write_failed，存档已经写好），会话从写入的内容重新开始（槽位不再标成已修改），所以可以接着改、再写。历史里记一行，带 platform: xbox。写入时退出程序返回 409 busy。
+- POST /api/restore 在 Xbox 会话里是“放回我的原档”（任务 kind xbox_restore，stage 同上）：这次会话写过的存档用 xbox\ 里的副本按同样的检查和备份写回去，只准备过的修改直接丢掉。
+- Xbox 会话里，PS5 才有的接口返回 409 xbox_mode：choose_account、ps5pro、ipv6_on、pair、download、refresh_users、account、upload、upload_only、forget_account、open_export、test_mode。旧 PS5 会话的 restore_session 不会打开 Xbox 会话，PS5 的会话也从不运行 Xbox 的代码（只看槽位的 platform 和 console.platform）。
+- 错误码：xbox_not_found（没有 VODKA 存档）、xbox_no_game（游戏 exe 不在）、xbox_no_saves（VODKA 里还没有剧情存档）、xbox_game_version（不支持的游戏版本）、xbox_running、xbox_running_unknown、xbox_stale、xbox_helper_failed、xbox_backup_failed、xbox_verify_failed、xbox_write_failed、xbox_restore_failed、xbox_mode。
+
 ## job.stage
 
 | kind | stage | 用户此刻该看到什么 |
@@ -259,6 +277,10 @@ GarlicSaves 为正在运行的任务解密（下载、切换账号、重启后�
 | 任意 | 任一阶段 且 `hint:"garlic_wait"`（`waitUntil`） | GarlicSaves 要求本机慢一点：程序按它要的时间等（通常约 1 分钟，最多 90 秒），页面倒计时，然后自己继续；再被拒才报错（错误码 garlic_busy） |
 | upload | `console_connected` → `transferring`（`progress.files/total`） | 主机已连上 / 正在传。**此时不能取消或关程序** |
 | upload | `uploaded` | 传完了，主机重启后进游戏读档 |
+| xbox_open | `xbox_reading` → `ready` | 试用：正在读取这台电脑上 VODKA 的存档 / 可以改了 |
+| xbox_write / xbox_restore | `xbox_packing` | 正在用游戏的代码打包存档（先确认 VODKA 没在运行、存档没变） |
+| xbox_write / xbox_restore | `xbox_writing` | 正在备份并写入新版本文件夹。**此时不能取消或关程序** |
+| xbox_write / xbox_restore | `xbox_written` | 写好了，下次启动 VODKA 时游戏读到的就是它 |
 
 传回时主机每发一个电源请求（0x91/0x93），`job.log`（查看详情）里记一行它得到的回复，以及数据走 IPv4 还是 IPv6，例如 `[compat] power request 0x91: original reply, data over IPv4`，不含地址和编号。回复由主机自己的请求决定：只有硬件 3 且第 52–55 字节为 `01000000` 的主机拿到新格式（extended）并走 IPv6，其他主机拿到原来的回复，逐字节不变。`POST /api/ps5pro`（旧页面的“PS5 Pro mode”开关）还会回答，但从 0.3.2 起不影响传输，只为旧页面不出错而保留，页面去掉开关后可删。读不出这台电脑的网卡时（从源码运行而没装 requirements.txt 里的 psutil，或系统拒绝；0.3.2 复查），这一行写 … extended reply, but no_adapters: this PC's network adapters cannot be read (ModuleNotFoundError)，同样不回复，传输进程照常等主机下一次连接；这样的主机永远拿不到 IPv6 地址，所以任务马上以 upload_failed 结束，detail 是英文的原因和办法（This PS5 asks for its saves over IPv6, but this PC's network adapters cannot be read …）。以前这里的 ImportError 让传输进程直接退出，任务只报 process ended。
 

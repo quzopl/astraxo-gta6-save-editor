@@ -1,6 +1,54 @@
+# GTA VI Save Editor · Xbox (VODKA) edition
+
+A fork of the [GTA VI save editor by JazzBuzz](https://github.com/jazzbuzz/astraxo-gta6-save-editor) (itself built on
+[Save Garage](https://github.com/NotHGM/save-garage) by NotHGM) that also edits the **Xbox** version of GTA VI's
+story-mode saves, as the **VODKA** emulator keeps them on your PC. It is not made, checked or supported by JazzBuzz or
+NotHGM.
+
+## Xbox (VODKA) support added
+
+- **Reads and writes Xbox story saves.** The editor finds VODKA's save folder from VODKA's launcher settings and lists
+  your story saves with the names, times and progress the game's Load menu shows. Every edit feature of the editor
+  (money, cars, weapons, clothing, outfits, stats, map, collectibles, Save Doctor, Inspect save, ...) works on them.
+- **Write to Xbox** packs the edited save the way the game does (LZ4, the game's own save cipher and signature) and
+  commits it as a new save version, the way VODKA itself does, so the game never sees a half-written save.
+- **Safe by default.** Before each write the whole save folder is copied to the editor's `xbox_backups` folder; the
+  written save is read back and compared; writing is refused while VODKA runs or when the game saved after the editor
+  read the save; **Put back my original** restores the save as it was read.
+- **No keys are included.** The game's own save cipher and signature code is used from **your own game files**
+  (`game_scarlett_master.exe`), in a separate helper process.
+
+### Requirements
+
+- Windows x64, Python 3.12 or newer.
+- The VODKA emulator with your own GTA VI Xbox game files, version **v1.0.2.1** (other versions are refused until they
+  are measured).
+
+### Start from source
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python engine\main.py --open
+```
+
+On the start page choose **Xbox (VODKA emulator)**, edit, then close the game and VODKA and press **Write to Xbox**.
+`GSE_XBOX_DATA` (VODKA's data folder) and `GSE_XBOX_GAME` (the game folder or exe) override the folders found in
+VODKA's settings. The Xbox mode is marked **Trial**.
+
+### How the Xbox save works (for the curious)
+
+A story slot is `<VODKA data>\7952987A\saves\<user>\<container>\SARCnnnn~<hash>\v<N>\` with blob `0` (the save) and
+blob `1` (its header). Blob 0 is an ASAV header (title, slot, time, %, a header checksum), then the JSAV save, the same
+format as on PS5, compressed with LZ4, encrypted with the game's save cipher (CTR mode) and signed with a 32-byte MAC.
+The details are at the top of `engine/xbox_crypt.py`; discovery, backups and the write are in `engine/xbox_saves.py`.
+
+---
+
+## Original README (PS5 edition, by JazzBuzz)
+
 <div align="center">
 
-<img src="docs/images/banner.png" alt="Astra XO · GTA VI Save Editor for PS5. No jailbreak. Easy to use. Free." width="900">
 
 # Astra XO · GTA VI Save Editor
 
@@ -10,18 +58,6 @@
 
 ### Edit your GTA VI story-mode save on PS5. No jailbreak. Free.
 
-[![Editor](https://img.shields.io/badge/editor-1.2.1-ff4f9a?style=for-the-badge)](#-everything-in-the-tool)
-[![App](https://img.shields.io/github/v/release/jazzbuzz/astraxo-gta6-save-editor?style=for-the-badge&label=app&color=7b5cff)](https://github.com/jazzbuzz/astraxo-gta6-save-editor/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/jazzbuzz/astraxo-gta6-save-editor/total?style=for-the-badge&label=downloads&color=2dd4bf)](https://github.com/jazzbuzz/astraxo-gta6-save-editor/releases)
-[![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/vmpcVMerAN)
-
-[![PS5](https://img.shields.io/badge/PS5-no%20jailbreak-1f1530?style=flat-square)](#how-it-works)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-1f1530?style=flat-square)](#requirements)
-[![Languages](https://img.shields.io/badge/languages-10-1f1530?style=flat-square)](#faq)
-[![Auto update](https://img.shields.io/badge/updates-automatic-1f1530?style=flat-square)](#how-to-use)
-[![License](https://img.shields.io/badge/license-GPL--3.0-1f1530?style=flat-square)](LICENSE)
-
-<a href="https://github.com/jazzbuzz/astraxo-gta6-save-editor/releases/latest"><img src="https://img.shields.io/badge/%E2%AC%87%20DOWNLOAD%20THE%20APP-Windows%20.exe-ff4f9a?style=for-the-badge" alt="Download the app for Windows" height="50"></a>
 
 **The app is in [Releases](https://github.com/jazzbuzz/astraxo-gta6-save-editor/releases/latest):** download **AstraXoGta6Editor.zip**, right-click → **Extract All**, open **AstraXoGta6Editor.exe**.<br>
 Or use the green **Code** button: in that download, double-click **start.bat**. It gets the app for you (one time, about 200 MB) and opens it.

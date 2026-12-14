@@ -66,6 +66,10 @@ try:
     import stage3d                        # 2026-12-10 Trial: Outfit studio's 3D stage, Save Garage's models (engine/stage3d.py)
 except ImportError:
     stage3d = None
+try:
+    import xbox_saves                     # 2026-12-14 Trial: Xbox saves of the VODKA emulator on this PC (engine/xbox_saves.py)
+except ImportError:
+    xbox_saves = None
 
 FROZEN = getattr(sys, 'frozen', False)
 ROOT = Path(getattr(sys, '_MEIPASS', None) or Path(__file__).resolve().parent.parent)
@@ -1519,6 +1523,8 @@ def restore_session():
     if age > RESTORE_HOURS * 3600 or (sess / 'uploaded').exists():
         return
     if not (sess / 'account.json').exists():    # made before the account picker: may hold another customer's save
+        return
+    if _xbox_account(sess):                     # an Xbox (VODKA) session is never reopened by itself (Read from Xbox again)
         return
     lib = sess / 'lib'
     db = sqlite3.connect((lib / 'Transfer-Metadata' / 'metadata.db').as_uri() + '?mode=ro', uri=True)
@@ -3415,19 +3421,23 @@ def _import_slot(slot, data, changes, label=None, list_param=None):
     # The game's own Load menu reads SAVEDATA_LIST_PARAM (mission + completion), not SUBTITLE: take it from the save swapped in.
     if list_param and sfo.is_file() and sfo_set_raw(sfo, 'SAVEDATA_LIST_PARAM', list_param):
         log('Load menu entry taken from the save swapped in (%s)' % list_param.hex())
-    z = sess / 'mod' / (slot['file'] + '.zip')
-    with zipfile.ZipFile(z, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
-        for root, ds, fs in os.walk(mod):
-            ds.sort()
-            for f in sorted(fs):
-                fp = Path(root) / f
-                zf.write(fp, fp.relative_to(mod.parent).as_posix())
+    # 2026-12-14 Xbox (VODKA) save (Trial): no GarlicSaves and no transfer library. Write to Xbox packs the prepared file
+    # with the game's own code (job_xbox_write); the Load menu keeps the save's own name and time, as on a PS5.
+    z = None if _xbox_slot(slot) else sess / 'mod' / (slot['file'] + '.zip')
+    if z is not None:
+        with zipfile.ZipFile(z, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+            for root, ds, fs in os.walk(mod):
+                ds.sort()
+                for f in sorted(fs):
+                    fp = Path(root) / f
+                    zf.write(fp, fp.relative_to(mod.parent).as_posix())
     try:
-        stage('encrypting')
-        enc = sess / 'enc'; enc.mkdir(exist_ok=True)
-        out = G.encrypt(str(z), slot['account'], str(enc / slot['file']), on_status=lambda s: log('encrypt: ' + s))
-        stage('importing')
-        run_tool(['poc.dt_local_saves', 'import', str(sess / 'lib'), str(STATE['entryId']), slot['file'], out])
+        if z is not None:
+            stage('encrypting')
+            enc = sess / 'enc'; enc.mkdir(exist_ok=True)
+            out = G.encrypt(str(z), slot['account'], str(enc / slot['file']), on_status=lambda s: log('encrypt: ' + s))
+            stage('importing')
+            run_tool(['poc.dt_local_saves', 'import', str(sess / 'lib'), str(STATE['entryId']), slot['file'], out])
     except BaseException:
         shutil.rmtree(mod.parent, ignore_errors=True)      # refused: the last prepared file stays the one the page reads
         raise
@@ -4306,6 +4316,8 @@ def download_old():
     would go back; putting another save in place then needs a new download first (save_download_old)."""
     if not STATE.get('session') or not STATE.get('slots'):
         return False
+    if xbox_mode():         # Xbox (VODKA): Write to Xbox checks the save itself (it refuses when the game saved since)
+        return False
     sess = Path(STATE['session'])
     if (sess / 'uploaded').exists():
         return True
@@ -4420,6 +4432,18 @@ def job_backup_restore(backup_id, slot_file):
         raise Fail('backup_gone', 'that backup is no longer on this PC')
     need_fresh()
     orig = Path(STATE['session']) / 'orig' / slot['file']
+    if _xbox_slot(slot) and r['sha'] == hashlib.sha256((Path(slot['dir']) / slot['inner']).read_bytes()).hexdigest():
+        # Xbox (VODKA): the save as this session read it (or last wrote it) is the slot's own file: what is prepared goes
+        if not slot['modified'] and not slot.get('base'):
+            raise Fail('no_change')
+        safe_backup(slot, r['save'])
+        _xbox_unprepare(Path(STATE['session']), slot)
+        with LOCK:
+            STATE['readyToUpload'] = any(s.get('modified') for s in STATE['slots'])
+        _safe_trim(r['id'])
+        log('safe swap: %s is the save read from Xbox again' % slot['file'])
+        stage('ready_to_upload')
+        return
     if r['sha'] == hashlib.sha256((Path(slot['dir']) / slot['inner']).read_bytes()).hexdigest() and orig.is_file():
         # the very save the PS5 gave in this download: its own file goes back as it was (Restore original, this save only)
         if not slot['modified']:
@@ -5436,6 +5460,350 @@ def restore_by_content(sess):
             log('Restore original: %s was not the downloaded file; put back' % o.name)
 
 
+# ---- Xbox (VODKA emulator) saves on this PC (Trial, 2026-12-14; engine/xbox_saves.py) ----
+# Read from Xbox (job_xbox_open) makes a session like a download, under a console of its own (XBOX_CONSOLE: no PS5, no
+# pairing file, never last_console.json, so auto_connect and restore_session never see it): xbox\<SARCnnnn>\ holds untouched
+# copies of each story save's version folder (and <SARCnnnn>.jsav its JSAV as read), dec\<SARCnnnn>\<SARCnnnn> the JSAV the
+# editor edits, account.json {platform 'xbox', user, container, src: what VODKA holds now (relative path, version, sha256 of
+# every file), orig: what it held when read}. Every edit then works as for a PS5 save (_import_slot leaves out GarlicSaves
+# and the transfer library). Write to Xbox (job_xbox_write) packs the prepared saves with the game's own code (a helper
+# process), backs up each version folder and commits the edit as the save's next version folder the way VODKA does (staged
+# v<N+1>.new, read back, one rename; xbox_saves.write_one); the session then starts from what was written. Put back my original (job_xbox_restore) writes the xbox\ copies back the same way. After an
+# editor restart an Xbox session is not reopened: Read from Xbox again.
+XBOX_HOST_ID = 'xbox-vodka'
+XBOX_CONSOLE = {'host': '', 'name': 'Xbox (VODKA)', 'hostId': XBOX_HOST_ID, 'firmware': '', 'ps5Pro': False, 'platform': 'xbox'}
+XBOX = {'data': None, 'exe': None, 'user': None}      # this run's VODKA folders (paths stay here, never in STATE)
+XBOX_BACKUPS = DATA / 'xbox_backups'
+XBOX_PATHS = {'t': 0.0, 'v': (False, False)}
+XBOX_NOT_FOUND = ('No VODKA saves were found on this PC. Start VODKA once and make a save in GTA VI, then try again. '
+                  '(VODKA\'s settings name its data folder; GSE_XBOX_DATA can name it too.)')
+XBOX_NO_SAVES = 'VODKA has no GTA VI story save yet. Save once in the game, then try again.'
+XBOX_ROOM = 4 << 20                   # the largest JSAV written to an Xbox save unless the game wrote a bigger one in it
+XBOX_NO_GAME = ('The game file game_scarlett_master.exe was not found in the game folder VODKA\'s settings name. Check the game '
+                'folder in VODKA (or set GSE_XBOX_GAME), then try again.')
+XBOX_GAME_VERSION = 'This game version is not supported yet: its saves cannot be read or written. Nothing was changed.'
+XBOX_RUNNING = 'VODKA is running ({names}). Quit the game and VODKA first, so it cannot save over the change, then try again.'
+XBOX_ONLY_PS5 = 'This is for a PS5, and Xbox (VODKA) saves are open. Choose your PS5 (Change PS5) to use it.'
+XBOX_PS5_ONLY = {'/api/choose_account', '/api/ps5pro', '/api/ipv6_on', '/api/pair', '/api/download', '/api/refresh_users',
+                 '/api/account', '/api/upload', '/api/upload_only', '/api/forget_account', '/api/open_export', '/api/test_mode'}
+
+
+def xbox_mode():
+    return (STATE.get('console') or {}).get('platform') == 'xbox'
+
+
+def _xbox_slot(slot):
+    return isinstance(slot, dict) and slot.get('platform') == 'xbox'
+
+
+def _xbox_fail(e):
+    detail = {'xbox_game_version': XBOX_GAME_VERSION,
+              'xbox_running': XBOX_RUNNING.format(names=e.detail or 'VODKA')}.get(e.code, e.detail)
+    return Fail(e.code, detail)
+
+
+def xbox_view():
+    """state.xbox: is there a VODKA data folder and game on this PC, and the open Xbox session (no path)."""
+    if xbox_saves is None:
+        return {'available': False}
+    now = time.time()
+    if now - XBOX_PATHS['t'] > 5:            # a state poll every second: VODKA's settings are read every 5 s at most
+        try:
+            data, exe = xbox_saves.find_paths()
+            XBOX_PATHS['v'] = (bool(data) and xbox_saves.saves_root(data).is_dir(), bool(exe) and exe.is_file())
+        except OSError:
+            XBOX_PATHS['v'] = (False, False)
+        XBOX_PATHS['t'] = now
+    on = xbox_mode()
+    slots = (STATE.get('slots') or []) if on else []
+    acc = _xbox_account() if on and STATE.get('session') else {}
+    written = any((acc.get('src') or {}).get(k, {}).get('shas') != v.get('shas') for k, v in (acc.get('orig') or {}).items())
+    return {'available': os.name == 'nt', 'dataFound': XBOX_PATHS['v'][0], 'gameFound': XBOX_PATHS['v'][1], 'on': on,
+            'user': (acc.get('user') or None) if on else None, 'slots': len(slots), 'written': bool(written),
+            'canRestore': bool(written) or any(s.get('modified') or s.get('base') for s in slots)}
+
+
+def _xbox_account(sess=None):
+    try:
+        v = json.loads((Path(sess or STATE['session']) / 'account.json').read_text('utf-8'))
+        return v if isinstance(v, dict) and v.get('platform') == 'xbox' else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _xbox_account_write(sess, acc):
+    tmp = Path(sess) / 'account.json.tmp'
+    tmp.write_text(json.dumps(acc), 'utf-8')
+    os.replace(tmp, Path(sess) / 'account.json')
+
+
+def _xbox_paths(need_game=True):
+    """(data folder, game exe) of VODKA on this PC, or Fail with what is missing."""
+    if xbox_saves is None or os.name != 'nt':
+        raise Fail('xbox_not_found', 'Xbox (VODKA) saves need Windows.')
+    data, exe = xbox_saves.find_paths()
+    if not data or not xbox_saves.saves_root(data).is_dir():
+        raise Fail('xbox_not_found', XBOX_NOT_FOUND)
+    if need_game and (not exe or not exe.is_file()):
+        raise Fail('xbox_no_game', XBOX_NO_GAME)
+    return data, exe
+
+
+def _xbox_runner(args, timeout):
+    """xbox_saves' helper as every helper of the editor: main.py --mod (the exe itself when built), in the engine's job."""
+    with subprocess.Popen(py_cmd('xbox_crypt', *args), cwd=str(DATA), env=vendor_env(), stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace', creationflags=NOWIN) as p:
+        tie_to_engine(p)
+        try:
+            out, err = p.communicate(timeout=timeout)
+        except BaseException:
+            p.kill()
+            p.communicate()
+            raise
+    return p.returncode, out, err
+
+
+def _xbox_new_slot(name, dec, user, info):
+    """A slot of the page for one Xbox save (the fields read_slot gives a PS5 save)."""
+    f = Path(dec) / name
+    mp = money_policy()
+    try:
+        data = f.read_bytes()
+        scan = scan_save(data, mp); locked = False
+    except (money.SaveError, struct.error, ValueError, IndexError, KeyError, TypeError):     # not a save this editor reads
+        scan = {'items': [], 'ledger': None}; locked = True
+    progress, game_saved = (None, None) if locked else swap_info(f)
+    if progress is None and isinstance(info.get('percent'), (int, float)) and info['percent'] > 0:
+        progress = round(min(float(info['percent']), 100.0), 1)
+    title = str(info.get('title') or '')[:80]
+    return {'file': name, 'inner': name, 'subtitle': title, 'revision': '', 'dir': str(dec), 'account': 'xbox:' + user,
+            'items': scan['items'], 'ledger': scan['ledger'], 'modified': False, 'changes': [], 'locked': locked,
+            'garageFree': scan.get('garageFree'), 'policySig': policy_sig(mp), 'progress': progress, 'gameSaved': game_saved,
+            'menuSaved': _menu_saved(info.get('time')), 'menuTitle': title or None, 'platform': 'xbox'}
+
+
+def job_xbox_open():
+    """Read from Xbox: the story saves of the VODKA user who saved last, as a new session (see above)."""
+    stage('xbox_reading')
+    data, exe = _xbox_paths()
+    xbox_saves.RUNNER['fn'] = _xbox_runner
+    user, recs = xbox_saves.pick_user(data)
+    if not recs:
+        raise Fail('xbox_no_saves', XBOX_NO_SAVES)
+    root = DATA / 'consoles' / XBOX_HOST_ID / 'sessions'
+    root.mkdir(parents=True, exist_ok=True)
+    while True:
+        sess = root / time.strftime('%Y%m%d-%H%M%S')
+        try:
+            sess.mkdir()
+            break
+        except FileExistsError:
+            time.sleep(1)
+    with LOCK:
+        JOB['progress'] = {'done': 0, 'total': len(recs), 'percent': 0.0}
+    slots, src = [], {}
+    try:
+        for n, rec in enumerate(recs, 1):
+            name = rec['name']
+            x = sess / 'xbox' / name
+            x.mkdir(parents=True)
+            for f in sorted(rec['path'].iterdir()):
+                if f.is_file() and not f.name.endswith('.tmp'):
+                    shutil.copyfile(f, x / f.name)
+            rec['shas'] = xbox_saves.file_shas(x)
+            xbox_saves.check_same(data, rec)            # it did not change while it was copied
+            dec = sess / 'dec' / name
+            dec.mkdir(parents=True)
+            try:
+                xbox_saves.unpack(exe, x / '0', dec / name)
+            except xbox_saves.XboxError as e:
+                if e.code == 'xbox_game_version':
+                    raise
+                log('Xbox: %s cannot be read (%s); left out' % (name, e.detail[:80]))
+                shutil.rmtree(dec, ignore_errors=True)
+                continue
+            shutil.copyfile(dec / name, sess / 'xbox' / (name + '.jsav'))
+            slots.append(_xbox_new_slot(name, dec, user, rec['info']))
+            src[name] = {'name': name, 'user': user, 'container': rec['container'], 'dir': rec['dir'], 'rel': rec['rel'],
+                         'version': rec['version'], 'shas': rec['shas']}
+            with LOCK:
+                JOB['progress'] = {'done': n, 'total': len(recs), 'percent': round(100.0 * n / len(recs), 1)}
+        if not slots:
+            raise Fail('no_story_slot')
+        conts = sorted({v['container'] for v in src.values()})    # each save notes its own; the one they share, if they do
+        acc = {'platform': 'xbox', 'name': 'Xbox (VODKA)', 'owner': 'xbox:' + user, 'user': user, 'title': xbox_saves.TITLE_ID,
+               'container': conts[0] if len(conts) == 1 else None, 'src': src, 'orig': json.loads(json.dumps(src))}
+        _xbox_account_write(sess, acc)
+        (sess / 'decrypted').write_text('xbox', 'utf-8')
+    except xbox_saves.XboxError as e:
+        shutil.rmtree(sess, ignore_errors=True)
+        raise _xbox_fail(e)
+    except BaseException:
+        shutil.rmtree(sess, ignore_errors=True)
+        raise
+    mark_took(slots, 'xbox:' + user, xbox_saves.TITLE_ID)
+    with LOCK:
+        XBOX.update(data=data, exe=exe, user=user)
+        STATE.update(console=dict(XBOX_CONSOLE), paired=True, session=str(sess), user={'id': 'xbox:' + user, 'name': 'Xbox (VODKA)'},
+                     entryId=None, title=xbox_saves.TITLE_ID, accounts=[], slots=slots, readyToUpload=False, exportDir=None)
+    log('Xbox (VODKA): %d story save(s) read' % len(slots))
+    stage('ready')
+
+
+def _xbox_need():
+    if not xbox_mode() or not STATE.get('session') or not XBOX.get('data'):
+        raise Fail('no_session', 'Read your saves from Xbox first.')
+    acc = _xbox_account()
+    if not acc:
+        raise Fail('no_session', 'Read your saves from Xbox first.')
+    try:
+        xbox_saves.ensure_closed()          # checked again by write_one right before each save is committed
+    except xbox_saves.XboxError as e:
+        raise _xbox_fail(e)
+    if not XBOX['exe'] or not Path(XBOX['exe']).is_file():
+        raise Fail('xbox_no_game', XBOX_NO_GAME)
+    return Path(STATE['session']), acc
+
+
+def _xbox_unprepare(sess, slot):
+    """Drop what is prepared for a slot (an edit, a Save Swap): it is the save as the session holds it again."""
+    shutil.rmtree(sess / 'mod' / Path(slot['dir']).name, ignore_errors=True)
+    for ext in ('.json', '.dat', '.zip'):
+        (sess / 'mod' / (slot['file'] + ext)).unlink(missing_ok=True)
+    if slot.get('base'):
+        Path(slot['base']).unlink(missing_ok=True)
+        Path(slot['base'] + '.json').unlink(missing_ok=True)
+    try:
+        _use_base(slot, None)
+    except (money.SaveError, struct.error, ValueError, IndexError, KeyError, TypeError, OSError) as e:   # never fails what is done already
+        log('Xbox: %s cannot be read now (%s)' % (slot['file'], type(e).__name__))
+        with LOCK:
+            slot.pop('base', None); slot.pop('swappedFrom', None)
+            slot.update(items=[], ledger=None, locked=True)
+    with LOCK:
+        slot['modified'] = False; slot['changes'] = []; slot.pop('editedAt', None); slot.pop('skipped', None)
+
+
+def _xbox_rebase(sess, slot, jsav):
+    """After a write: the session starts from what the Xbox holds now (the next edit builds on it)."""
+    dec = Path(slot['dir']) / slot['inner']
+    tmp = dec.with_name(dec.name + '.tmp')
+    tmp.write_bytes(jsav)
+    os.replace(tmp, dec)
+    _xbox_unprepare(sess, slot)
+    progress, game_saved = swap_info(dec)
+    with LOCK:
+        if progress is not None:
+            slot['progress'] = progress
+        slot['gameSaved'] = game_saved
+
+
+def _xbox_write(sess, acc, todo, done_stage):
+    """Write [(slot, blob 0, blob 1, JSAV)] one save after another (xbox_saves.write_one); each written save is noted in
+    account.json at once, so the next write knows it. A failure stops there: the saves written before it stay written."""
+    data, exe = XBOX['data'], XBOX['exe']
+    work = sess / 'xbox_work'
+    work.mkdir(exist_ok=True)
+    bset = xbox_saves.lazy_backup_set(XBOX_BACKUPS)      # made once the first save is known unchanged (no empty sets)
+    stage('xbox_writing')
+    written = []
+    try:
+        for n, (slot, b0, b1, jsav) in enumerate(todo, 1):
+            rec = acc['src'][slot['file']]
+            new, dest = xbox_saves.write_one(exe, data, rec, b0, b1, jsav, bset, work)
+            rec.update(new)
+            written.append((slot, jsav))              # on the Xbox now, whatever happens to the note below
+            log('Xbox: %s written as version %d and read back (%d of %d); the version before it is in xbox_backups\\%s'
+                % (slot['file'], new['version'], n, len(todo), dest.relative_to(XBOX_BACKUPS).parts[0]))
+            try:
+                _xbox_account_write(sess, acc)
+            except OSError as e:
+                raise xbox_saves.XboxError('xbox_write_failed', '%s was written, but the editor could not note it (%s). Read '
+                                           'from Xbox again before you change it or put it back.' % (slot['file'], type(e).__name__))
+            with LOCK:
+                JOB['progress'] = {'done': n, 'total': len(todo), 'percent': round(100.0 * n / len(todo), 1)}
+    except xbox_saves.XboxError as e:
+        f = _xbox_fail(e)
+        if written:
+            f.detail = (f.detail + ' ' if f.detail else '') + 'Written: %s.' % ', '.join(s['file'] for s, _ in written)
+        raise f
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+        xbox_saves.trim_backups(XBOX_BACKUPS)
+        if written:
+            note_took(sess)
+            record_history(sess, XBOX_CONSOLE, files={s['file'] for s, _ in written})
+            for slot, jsav in written:
+                _xbox_rebase(sess, slot, jsav)
+            mark_took(STATE['slots'], (STATE.get('user') or {}).get('id'), STATE.get('title'))
+            with LOCK:
+                STATE['readyToUpload'] = any(s.get('modified') for s in STATE['slots'])
+    if done_stage:
+        stage(done_stage)
+
+
+def job_xbox_write():
+    """Write to Xbox: every prepared save goes into its VODKA save folder (Trial). Nothing is written when one of them
+    changed in VODKA since it was read, or when VODKA runs."""
+    stage('xbox_packing')
+    sess, acc = _xbox_need()
+    mods = [s for s in STATE['slots'] if s.get('modified') and _xbox_slot(s)]
+    if not mods:
+        raise Fail('nothing_to_upload')
+    work = sess / 'xbox_work'
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir()
+    todo = []
+    try:
+        for s in mods:
+            rec = acc['src'].get(s['file'])
+            if not rec:
+                raise Fail('bad_slot')
+            vdir = xbox_saves.check_same(XBOX['data'], rec)
+            jsav = _doctor_src(s).read_bytes()               # what the last Prepare made (the side copy when the folder could not take it)
+            if hashlib.sha256(jsav).hexdigest() != _prepared(sess, s['file']).get('sha'):
+                raise Fail('nothing_to_upload', '%s is not prepared completely; press Prepare changes again.' % s['file'])
+            if len(jsav) > _slot_room(s):            # every edit and Save Swap: no Xbox save grows past what the game holds
+                raise Fail('file_too_big', '%s: the edited save is %d bytes; this save holds at most %d. Nothing was written.'
+                           % (s['file'], len(jsav), _slot_room(s)))
+            j, o0, o1, n0, n1 = (work / (s['file'] + x) for x in ('.jsav', '.old0', '.old1', '.new0', '.new1'))
+            j.write_bytes(jsav)
+            shutil.copyfile(vdir / '0', o0)
+            shutil.copyfile(vdir / '1', o1)
+            xbox_saves.pack(XBOX['exe'], j, o0, o1, n0, n1)
+            todo.append((s, n0.read_bytes(), n1.read_bytes(), jsav))
+            log('Xbox: %s packed' % s['file'])
+    except xbox_saves.XboxError as e:
+        shutil.rmtree(work, ignore_errors=True)
+        raise _xbox_fail(e)
+    _xbox_write(sess, acc, todo, 'xbox_written')
+
+
+def job_xbox_restore():
+    """Put back my original: every save written in this session gets the files it had when it was read (the xbox\\ copies),
+    with the same checks as a write; what is only prepared is dropped."""
+    stage('xbox_packing')
+    sess = Path(STATE['session'])
+    acc = _xbox_account(sess)
+    if not acc:
+        raise Fail('no_session', 'Read your saves from Xbox first.')
+    back = [s for s in STATE['slots'] if acc['src'].get(s['file'], {}).get('shas') != (acc.get('orig') or {}).get(s['file'], {}).get('shas')]
+    if back:
+        sess, acc = _xbox_need()
+        todo = []
+        for s in back:
+            x = sess / 'xbox' / s['file']
+            todo.append((s, (x / '0').read_bytes(), (x / '1').read_bytes(), (sess / 'xbox' / (s['file'] + '.jsav')).read_bytes()))
+        _xbox_write(sess, acc, todo, None)
+    for s in STATE['slots']:
+        if s.get('modified') or s.get('base'):
+            _xbox_unprepare(sess, s)
+    with LOCK:
+        STATE['readyToUpload'] = False
+    log('Xbox: your saves are as they were when read' + (' (%s written back)' % ', '.join(s['file'] for s in back) if back else ''))
+    stage('xbox_written')
+
+
 # ---- PS5 save limits (Astra XO accounts; see axo_limits.py) ----
 # One save = one finished upload that carries an edited save. Restore original is free, a failed upload gets its save back.
 # The owner's own copy has no limits at all: tools\build_editor.ps1 -Kind owner writes OWNER_BUILD = True into the build's
@@ -5967,7 +6335,7 @@ def _send_upload(c, lib, up):
 HISTORY_FILE = DATA / 'history.jsonl'
 
 
-def record_history(sess, c):
+def record_history(sess, c, files=None):
     """One line per finished upload (History page): when, which PS5 and account, and what changed. Where an upload is
     priced by its bytes (hold_save, the user build under Astra XO; 0.3.2 review) "restored" (the page's "Originals
     restored") means the upload was free, "paid" whether it used a save, and "notOwn" names the files that were not the
@@ -5977,10 +6345,12 @@ def record_history(sess, c):
         with LOCK:
             user = STATE.get('user') or {}
             slots = [{'file': s['file'], 'subtitle': s.get('subtitle', ''), 'changes': s.get('changes', [])}
-                     for s in STATE.get('slots', []) if s.get('modified')]
+                     for s in STATE.get('slots', []) if s.get('modified') and (files is None or s['file'] in files)]
         rec = {'t': round(time.time()), 'console': c.get('name'), 'host': c.get('host'), 'account': user.get('name'),
                'owner': user.get('id'), 'session': sess.name, 'slots': slots, 'restored': not slots}
-        if judged is not None:
+        if c.get('platform'):                   # 2026-12-14: a Write to Xbox (files: the saves it wrote; no PS5 save limits)
+            rec['platform'] = c['platform']
+        elif judged is not None:
             paid, edited = bool(judged.get('paid')), {s['file'] for s in slots}
             rec.update(slots=slots if paid else [], restored=not paid, paid=paid,
                        notOwn=[str(n) for n in judged.get('changed') or [] if n not in edited][:8])
@@ -6040,6 +6410,11 @@ def diagnose():
 
     def put(cid, title, status, detail, fix=''):
         res[cid] = {'id': cid, 'title': title, 'status': status, 'detail': detail, 'fix': fix}
+    if c and c.get('platform') == 'xbox':        # 2026-12-14: Xbox (VODKA) saves are open, no PS5 in use
+        x = xbox_view()
+        put('xbox', 'Xbox (VODKA) saves', 'ok' if x.get('dataFound') and x.get('gameFound') else 'warn',
+            '%d story saves open' % x.get('slots', 0), '' if x.get('gameFound') else XBOX_NO_GAME)
+        c = None
 
     def internet():
         ok = G.reachable()
@@ -6110,7 +6485,7 @@ def diagnose():
     except OSError:
         pass
     put('app', 'App', 'info', 'Version %s · data in %s' % (VERSION, DATA))
-    order = ['internet', 'key', 'console', 'paired', 'network', 'ipv6', 'apps', 'disk', 'app']
+    order = ['internet', 'key', 'xbox', 'console', 'paired', 'network', 'ipv6', 'apps', 'disk', 'app']
     return [res[k] for k in order if k in res]
 
 
@@ -6497,7 +6872,15 @@ def check_changes(slot, changes, pol):
 
 def _slot_room(slot):
     """The most bytes the slot's PS5 save image takes (SAVEDATA_BLOCKS x 131,072 bytes, less 1 MiB), or None when its
-    param.sfo does not say (or says less than 4 MiB): then no size limit is used."""
+    param.sfo does not say (or says less than 4 MiB): then no size limit is used.
+    An Xbox (VODKA) save has no param.sfo; the game's own limit is not measured, so XBOX_ROOM (the smallest room a PS5
+    slot is held to here) or, when the game itself wrote a bigger JSAV in this save, that size."""
+    if _xbox_slot(slot):
+        try:
+            first = (Path(slot['dir']).parent.parent / 'xbox' / (slot['file'] + '.jsav')).stat().st_size
+        except OSError:
+            first = 0
+        return max(XBOX_ROOM, first)
     try:
         raw = sfo_fields(Path(slot['dir']) / 'sce_sys' / 'param.sfo').get('SAVEDATA_BLOCKS')
         blocks = int.from_bytes(raw, 'little') if isinstance(raw, bytes) else 0
@@ -6923,7 +7306,11 @@ def public_state():
         _kick_refresh(sig)
         s.pop('session', None)
         s['hasSession'] = bool(STATE['session'])
-        if s['console']:
+        if s['console'] and s['console'].get('platform') == 'xbox':    # 2026-12-14 Xbox (VODKA): no PS5 network, no GarlicSaves
+            s['console']['sameSubnet'] = None
+            s['console']['tzGuess'] = None
+            s['network'] = {'ok': True, 'proxy': False}
+        elif s['console']:
             s['console']['sameSubnet'] = same_subnet(s['console']['host'])
             s['console']['tzGuess'] = tz_guess_view(s['console'].get('hostId'))     # 2026-12-12: the PS5's time zone, from the cache
         s['ipv6'] = v6                                             # 0.9.1: IPv6 on this PC, for the PS5s that need it
@@ -6939,6 +7326,7 @@ def public_state():
         s['commLogin'] = community is not None and not community.uses_bridge()
         s['commUser'] = community.signed_in() if s['commLogin'] else None
         s['edition'] = 'free' if FREE_BUILD else 'astraxo'
+        s['xbox'] = xbox_view()                                    # 2026-12-14 Trial: Xbox (VODKA) saves on this PC
         return s
 
 
@@ -7195,7 +7583,7 @@ class H(BaseHTTPRequestHandler):
                 if body.get('whenIdle') and JOB['status'] == 'running':     # Astra XO closing / signing out mid-job
                     QUIT_WHEN_IDLE['on'] = True
                     return self._send(200, {'ok': True, 'deferred': True})
-                if JOB['status'] == 'running' and JOB['stage'] in ('console_connected', 'transferring'):
+                if JOB['status'] == 'running' and JOB['stage'] in ('console_connected', 'transferring', 'xbox_writing'):
                     raise Fail('busy')
                 self._send(200, {'ok': True})
                 threading.Thread(target=lambda: (time.sleep(0.3), kill_proc(), os._exit(0)), daemon=True).start()
@@ -7248,8 +7636,12 @@ class H(BaseHTTPRequestHandler):
                 cp, tr = body.get('completion') or None, body.get('trophies') or None      # job_patch refuses all five here
                 tt = body.get('tattoos') or None
                 return self._send(200, {'job': start_job('patch', lambda: job_patch(LIBEDIT_FILE, changes, oe, pk, cp, tr, tt))})
+            if path == '/api/xbox_open':          # 2026-12-14 Trial: read the Xbox (VODKA) saves of this PC (a new session)
+                return self._send(200, {'job': start_job('xbox_open', job_xbox_open)})
             if not STATE['console']:
                 raise Fail('no_console')
+            if xbox_mode() and path in XBOX_PS5_ONLY:
+                raise Fail('xbox_mode', XBOX_ONLY_PS5)
             if path == '/api/choose_account':    # answer "Choose a console user" during a download
                 answer_account(str(body.get('owner') or ''))
                 return self._send(200, public_state())
@@ -7432,7 +7824,15 @@ class H(BaseHTTPRequestHandler):
                 _doctor_slot(slot)
                 return self._send(200, {'job': start_job('patch', lambda: job_doctor(slot, ids))})
             if path == '/api/restore':
+                if xbox_mode():                  # Xbox: Put back my original (written back to VODKA when it was written)
+                    return self._send(200, {'job': start_job('xbox_restore', job_xbox_restore)})
                 return self._send(200, {'job': start_job('restore', job_restore)})
+            if path == '/api/xbox_write':        # 2026-12-14 Trial: Write to Xbox, the Upload of an Xbox session
+                if not xbox_mode():
+                    raise Fail('no_session', 'Read your saves from Xbox first.')
+                if not STATE['readyToUpload']:
+                    raise Fail('nothing_to_upload')
+                return self._send(200, {'job': start_job('xbox_write', job_xbox_write)})
             if path == '/api/upload_only':     # 2026-12-07 Trial, owner copy: send only the changed saves
                 return self._send(200, set_upload_only(body.get('on')))
             if path == '/api/upload':
