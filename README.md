@@ -1,30 +1,56 @@
-# GTA VI Save Editor · Xbox (VODKA) edition
+# GTA VI Save Editor - Xbox (VODKA) edition
 
-A fork of the [GTA VI save editor by JazzBuzz](https://github.com/jazzbuzz/astraxo-gta6-save-editor) (itself built on
-[Save Garage](https://github.com/NotHGM/save-garage) by NotHGM) that also edits the **Xbox** version of GTA VI's
-story-mode saves, as the **VODKA** emulator keeps them on your PC. It is not made, checked or supported by JazzBuzz or
-NotHGM.
+This is a fork of the GTA VI save editor that edits the **Xbox story saves of the VODKA emulator** on your PC.
+It is not made or supported by the original authors.
 
 ## Xbox (VODKA) support added
 
-- **Reads and writes Xbox story saves.** The editor finds VODKA's save folder from VODKA's launcher settings and lists
-  your story saves with the names, times and progress the game's Load menu shows. Every edit feature of the editor
-  (money, cars, weapons, clothing, outfits, stats, map, collectibles, Save Doctor, Inspect save, ...) works on them.
-- **Write to Xbox** packs the edited save the way the game does (LZ4, the game's own save cipher and signature) and
-  commits it as a new save version, the way VODKA itself does, so the game never sees a half-written save.
-- **Safe by default.** Before each write the whole save folder is copied to the editor's `xbox_backups` folder; the
-  written save is read back and compared; writing is refused while VODKA runs or when the game saved after the editor
-  read the save; **Put back my original** restores the save as it was read.
-- **No keys are included.** The game's own save cipher and signature code is used from **your own game files**
-  (`game_scarlett_master.exe`), in a separate helper process.
+What it does:
 
-### Requirements
+- Reads and writes the GTA VI **Xbox story saves** that the VODKA emulator keeps on this PC. No PS5, no GarlicSaves
+  key and no account are needed; it never contacts a PS5, GarlicSaves or the Astra XO server. (Two picture features
+  of the original editor still load from savegarage.dev: the clothes pictures in Clothing, and the 3D models when you
+  press Show in 3D.)
+- Finds the save folder and the game files by itself, from VODKA's launcher settings (or VODKA's default data folder).
+  When they are somewhere else, press **Choose save folder** / **Choose game folder** on the start screen: any folder
+  inside VODKA's data folder works too. The choice is kept (when that folder is gone, VODKA's settings are used again,
+  and **Use VODKA's settings** takes the choice back). An unsupported game version is said on the start screen.
+- Opens your saves at start. Edit them with the usual editor, then press **Write to Xbox**.
+- Every write first makes a backup of the save (the editor's `xbox_backups` folder) and reads the written save back
+  before it counts. **Put back my original** restores the saves as they were when read.
+- Refuses to write while VODKA runs, and when the game saved again since the saves were read.
+- Marks the game's Autosave and warns you about it, and shows each save's % and time as the game's Load menu does.
 
-- Windows x64, Python 3.12 or newer.
-- The VODKA emulator with your own GTA VI Xbox game files, version **v1.0.2.1** (other versions are refused until they
-  are measured).
+Screenshots:
 
-### Start from source
+<img src="docs/images/xbox-editor.jpg" alt="The Xbox edition: your VODKA saves open at start, with the save folder and game folder on the left" width="100%">
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/xbox-saves.jpg" alt="Choose a save: the names, % and times the game's Load menu shows"></td>
+<td width="50%"><img src="docs/images/xbox-folders.jpg" alt="Saves not found: choose the save folder and the game folder"></td>
+</tr>
+<tr>
+<td align="center"><sub>Your story saves, with the names, % and times of the game's Load menu</sub></td>
+<td align="center"><sub>When the saves are somewhere else: choose the folders</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/xbox-money.jpg" alt="Money: bank account, savings and cash"></td>
+<td width="50%"><img src="docs/images/xbox-vehicles.jpg" alt="Vehicles: garages, the Scooter Bros app and upgrades"></td>
+</tr>
+<tr>
+<td align="center"><sub>Money</sub></td>
+<td align="center"><sub>Vehicles and garages</sub></td>
+</tr>
+</table>
+
+Requirements:
+
+- Windows x64.
+- Your own game files of the supported version, **v1.0.2.1** (the folder with `game_scarlett_master.exe`).
+- Python 3.12 or newer (to run from source).
+
+Start from source (in the project folder):
 
 ```powershell
 py -3.12 -m venv .venv
@@ -32,23 +58,19 @@ py -3.12 -m venv .venv
 .venv\Scripts\python engine\main.py --open
 ```
 
-On the start page choose **Xbox (VODKA emulator)**, edit, then close the game and VODKA and press **Write to Xbox**.
-`GSE_XBOX_DATA` (VODKA's data folder) and `GSE_XBOX_GAME` (the game folder or exe) override the folders found in
-VODKA's settings. The Xbox mode is marked **Trial**.
+No keys are included: the save's encryption uses the game's own code, from your own game files, in a helper process.
 
-### How the Xbox save works (for the curious)
+The original PS5 editor is still inside. Start the editor with the environment variable `GSE_PS5=1` to use it.
 
-A story slot is `<VODKA data>\7952987A\saves\<user>\<container>\SARCnnnn~<hash>\v<N>\` with blob `0` (the save) and
-blob `1` (its header). Blob 0 is an ASAV header (title, slot, time, %, a header checksum), then the JSAV save, the same
-format as on PS5, compressed with LZ4, encrypted with the game's save cipher (CTR mode) and signed with a 32-byte MAC.
-The details are at the top of `engine/xbox_crypt.py`; discovery, backups and the write are in `engine/xbox_saves.py`.
+Credits: based on the [GTA VI save editor by JazzBuzz](https://github.com/jazzbuzz/astraxo-gta6-save-editor) and on
+[Save Garage by NotHGM](https://github.com/NotHGM/save-garage). See [LICENSE](LICENSE), [NOTICE.md](NOTICE.md) and
+[NOTICE-SaveGarage](NOTICE-SaveGarage).
 
 ---
 
-## Original README (PS5 edition, by JazzBuzz)
+## Original README (PS5 edition)
 
 <div align="center">
-
 
 # Astra XO · GTA VI Save Editor
 
@@ -57,7 +79,6 @@ The details are at the top of `engine/xbox_crypt.py`; discovery, backups and the
 > Failure modes: **[docs/community-reference/DEAD_ANGLES.md](docs/community-reference/DEAD_ANGLES.md)** · hash tables: **[docs/community-reference/](docs/community-reference/)**.
 
 ### Edit your GTA VI story-mode save on PS5. No jailbreak. Free.
-
 
 **The app is in [Releases](https://github.com/jazzbuzz/astraxo-gta6-save-editor/releases/latest):** download **AstraXoGta6Editor.zip**, right-click → **Extract All**, open **AstraXoGta6Editor.exe**.<br>
 Or use the green **Code** button: in that download, double-click **start.bat**. It gets the app for you (one time, about 200 MB) and opens it.

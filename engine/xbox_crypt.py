@@ -317,11 +317,14 @@ class Game:
 def main(argv):
     """python xbox_crypt.py unpack EXE BLOB0 OUT_JSAV
        python xbox_crypt.py pack   EXE JSAV OLD0 OLD1 OUT0 OUT1
+       python xbox_crypt.py check  EXE      (the game build is the one this file knows: Game() checks it)
     One JSON line on stdout: {"ok": true, ...} or {"ok": false, "error": code}."""
     try:
         cmd, exe = argv[1], argv[2]
         g = Game(exe)
-        if cmd == 'unpack' and len(argv) == 5:
+        if cmd == 'check' and len(argv) == 3:
+            out = {'ok': True}
+        elif cmd == 'unpack' and len(argv) == 5:
             j = g.unpack(open(argv[3], 'rb').read())
             open(argv[4], 'wb').write(j)
             out = {'ok': True, 'size': len(j)}

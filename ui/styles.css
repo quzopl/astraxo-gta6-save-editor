@@ -3820,3 +3820,25 @@ html.phone .swx-cur-text span{max-width:180px}
 .restore-banner{display:flex;align-items:center;gap:10px;margin:0 0 12px;padding:11px 14px;border-radius:var(--r-lg);background:rgba(77,240,174,.08);border:1px solid rgba(77,240,174,.35);font-size:14px;line-height:1.45;color:var(--ink)}
 .restore-banner>span{flex:1;min-width:0}
 .restore-banner>svg{flex:none;width:18px;height:18px;color:#6ff0be}
+/* 2026-12-14 the Xbox (VODKA) edition: the plain title of the left column (no Astra XO name or logo), the start screen's two
+   folders (found or not, Choose / Change, Search again) and the same rows in the left column's Xbox card */
+.xo-brand{padding:6px 8px 4px}
+.xo-title{font:800 19px/1.15 var(--font-display);letter-spacing:.01em;color:var(--ink)}
+.xo-tag{display:inline-block;padding:2px 8px;border-radius:999px;border:1px solid rgba(110,230,120,.45);background:rgba(110,230,120,.12);color:#b6f5bd;font-size:12px;letter-spacing:.12em}
+.xo-paths{display:grid;gap:10px;margin:4px 0 12px}
+.xo-row{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:var(--r-lg);border:1px solid var(--line-2);background:rgba(255,255,255,.03)}
+.xo-row.missing{border-color:rgba(255,190,90,.45);background:rgba(255,190,90,.06)}
+.xo-row>.ico{flex:none;width:20px;height:20px}
+.xo-row.ok>.ico{color:#6ff0be}
+.xo-row.missing>.ico{color:#ffc46b}
+.xo-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.xo-text strong{font-size:14.5px;line-height:1.3}
+.xo-text small{font-size:12.5px;line-height:1.35;color:var(--muted);overflow-wrap:anywhere}
+.xo-why{margin:0 0 12px}
+.xo-side-paths{flex:1 1 100%;display:grid;gap:6px}
+.xo-side-paths .xo-row{padding:8px 10px;gap:8px}
+.xo-side-paths .xo-row>.ico{width:16px;height:16px}
+.xo-side-paths .xo-text strong{font-size:13px}
+.xo-side-paths .xo-text small{font-size:12px}
+.xo-text .xo-gone{color:#ffc46b}
+.xo-text .xo-forget{align-self:flex-start;margin-top:2px;font-size:12.5px}

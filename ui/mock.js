@@ -5,7 +5,10 @@ window.SaveDemo = (() => {
     pair: ['pair_waiting_console', 'pair_reading', 'paired'],
     download: ['connecting', 'need_power', 'reading_list', 'downloading', 'decrypting', 'ready'],
     patch: ['patching', 'encrypting', 'importing', 'ready_to_upload'],
-    upload: ['preparing', 'waiting_console', 'console_connected', 'transferring', 'uploaded']
+    upload: ['preparing', 'waiting_console', 'console_connected', 'transferring', 'uploaded'],
+    // 2026-12-14 Xbox (VODKA) saves (docs/API.md job.stage): reading them, and Write to Xbox (Put back my original has the same)
+    xbox_open: ['xbox_reading'],
+    xbox_write: ['xbox_packing', 'xbox_writing', 'xbox_written']
   };
   const errors = ['completion_refused','garlic_unreachable','garlic_down','not_paired','power_timeout','console_rejected','no_gta_save','no_story_slot','pair_failed','save_layout_changed','save_verify_failed','save_stale_item','no_change','port_in_use','upload_failed','download_failed','tool_failed','internal','busy','no_console','no_session','nothing_to_upload','console_not_found','request_failed','saves_off','saves_none','saves_offline','saves_bad_answer','saves_old_loader','saves_signin','saves_not_ready','no_key','key_rejected','save_unreadable','upload_changed',
     // 0.4.0 (notes\contract-0.4.0.md sections 8 and 9): the save writer's codes that reach the page (save_ + code) and the

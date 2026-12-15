@@ -34,7 +34,9 @@ UI 的工作方式：**每秒轮询一次 `GET /api/state`，按返回内容渲�
   ],
   "version": "0.1.0",            // 程序版本，页脚显示
   "xbox": {"available": true, "dataFound": true, "gameFound": true, "on": false, "user": null, "slots": 0,
-           "written": false, "canRestore": false},   // 试用：这台电脑上的 Xbox（VODKA 模拟器）存档，见「Xbox（VODKA 模拟器）存档」
+           "written": false, "canRestore": false, "savesFound": true, "ready": true, "dataFrom": "vodka", "gameFrom": "vodka",
+           "gameOk": true, "dataGone": false, "gameGone": false, "lastError": null},   // 试用：这台电脑上的 Xbox（VODKA 模拟器）存档，见「Xbox（VODKA 模拟器）存档」
+  "xboxOnly": true,              // 2026-12-14：只有 Xbox 的版本（默认；GSE_PS5=1 时 false），见「Xbox 版」
   "job": {
     "id": 3, "kind": "download",          // pair | download | patch | restore | upload | xbox_open | xbox_write | xbox_restore
     "status": "running",                  // idle | running | done | error
@@ -71,6 +73,7 @@ UI 的工作方式：**每秒轮询一次 `GET /api/state`，按返回内容渲�
 | `/api/upload` | 无 | 启动上传任务，等主机来取 |
 | `/api/xbox_open` | 无 | 试用：读取这台电脑上 VODKA 模拟器的剧情存档，开一个 Xbox 会话（任务 kind `xbox_open`），见「Xbox（VODKA 模拟器）存档」 |
 | `/api/xbox_write` | 无 | 试用：Xbox 会话里的“上传”：把准备好的存档写回 VODKA（任务 kind `xbox_write`）。没有准备好的修改时 409 `nothing_to_upload` |
+| `/api/xbox_paths` | `{"pick":"saves"}`、`{"saves":"…","game":"…"}`、`{"forget":"saves"}`、`{}` 或 `{"look":true}` | 2026-12-14：用户自己选的存档文件夹和游戏（检查后存下，都在时马上读取），「重新查找」，或只要文件夹的短名字。见「Xbox（VODKA 模拟器）存档」 |
 | `/api/cancel` | 无 | 中止当前任务 |
 | `/api/quit` | 无 | 退出程序（界面上的「退出」按钮用）。传输进行中会返回 409 `busy` |
 | `/api/wardrobe_list` | `{"slot":"sdimg_SAVEDATASARC0001","inv":0}` | 一个角色的全部衣服，见下面「0.4.0」 |
@@ -250,15 +253,32 @@ GarlicSaves 为正在运行的任务解密（下载、切换账号、重启后�
 
 不用 PS5、不用 GarlicSaves：编辑这台电脑上 VODKA 模拟器里的 GTA VI 剧情存档（engine/xbox_saves.py）。只在 Windows 上。
 
-- 位置：VODKA 启动器的设置 %APPDATA%\app.skuza.vodka\launcher-config.json 里的 paths.dataDir（数据文件夹）和 paths.gameDir（游戏文件夹，里面有 game_scarlett_master.exe）。环境变量 GSE_XBOX_DATA（数据文件夹）和 GSE_XBOX_GAME（游戏文件夹或 exe）优先。
+- 位置（xbox_saves.find_where；数据文件夹和游戏各自按这个顺序找，第一个给出的就用）：1. 环境变量 GSE_XBOX_DATA（数据文件夹）和 GSE_XBOX_GAME（游戏文件夹或 exe）；2. 用户在编辑器里选的（「选择存档文件夹」「选择游戏文件夹」，存在 DATA\xbox_paths.json：{"data": 文件夹, "game": exe}）；3. VODKA 启动器的设置 %APPDATA%\app.skuza.vodka\launcher-config.json 里的 paths.dataDir（数据文件夹）和 paths.gameDir（游戏文件夹，里面有 game_scarlett_master.exe）；4. VODKA 的默认数据文件夹（存在时；和 VODKA 的 larp-core config.rs 一样：vodka.exe 旁边的 data，即启动器的 paths.larpExe 所在文件夹里的 data，否则 %LOCALAPPDATA%\larp\data）。游戏没有默认位置。GSE_XBOX_NO_AUTODETECT=1 时不读 3 和 4（测试用）。state.xbox 的 dataFrom / gameFrom 说是哪一个给出的：env、chosen、vodka、default 或 null。
 - 存档：<数据文件夹>\7952987A\saves\<用户>\<容器>\SARCnnnn~<哈希>\v<N>\，里面 0（存档）、1（存档头）、manifest，新版本还有 blobs（个数）。和 VODKA 一样，每个存档只用编号最大、而且完整的那个版本文件夹（manifest 读得通、blobs 个数对得上、文件夹名就是名字算出来的、每个文件都在）。只有名字是 SARCnnnn、而且 0 的 ASAV 头是剧情存档的才算；Player~ 和 SettingsProfileSettings~ 不算。有几个 VODKA 用户时用有剧情存档、最后存过档的那个。
 - 加密用游戏自己的代码（engine/xbox_crypt.py 映射玩家自己的游戏 exe），所以总在单独的辅助进程里跑（main.py --mod xbox_crypt unpack|pack …，回一行 JSON），从不在编辑器进程里跑。辅助进程自己停掉（没有回答，或 failed）时最多再跑两次；拒绝（MAC、另一个游戏版本）不重跑。
 - POST /api/xbox_open（在 no_console 检查之前，没选 PS5 也能用）：任务 stage 依次 xbox_reading → ready。成功后 state.console 是 {"host": "", "name": "Xbox (VODKA)", "hostId": "xbox-vodka", "firmware": "", "ps5Pro": false, "platform": "xbox"}，paired 为 true，network 在 state 里显示为 ok（只在返回给页面的副本里，GarlicSaves 的真实状态不变），user 是 {"id": "xbox:<VODKA 用户>", "name": "Xbox (VODKA)"}，accounts 为空。不写 last_console.json，所以重启后不会自动接上；重启后再按一次读取即可。会话文件夹 consoles\xbox-vodka\sessions\<YYYYmmdd-HHMMSS>\：xbox\SARCnnnn\（读到的版本文件夹的原样副本）和 SARCnnnn.jsav（当时的 JSAV）、dec\SARCnnnn\SARCnnnn（编辑的 JSAV）、account.json（platform xbox、用户、容器，src 是 VODKA 现在的版本：相对数据文件夹的路径、版本号、每个文件的 sha256；orig 是读取时的）、decrypted。页面拿不到任何完整路径。
-- 槽位和 PS5 的一样（file 和 inner 都是 SARCnnnn，subtitle 和 menuTitle 是 ASAV 头里的标题，menuSaved 是头里的时间，progress 先看存档的统计，没有再用头里的百分比），另加 platform: xbox。所有编辑功能照常；准备（Prepare）不经过 GarlicSaves 和传输库（没有 encrypting、importing），之后 readyToUpload 为 true。
+- 槽位和 PS5 的一样（file 和 inner 都是 SARCnnnn，subtitle 和 menuTitle 是 ASAV 头里的标题，menuSaved 是头里的时间，progress 先用头里的百分比（+0x158，游戏的读档菜单显示的就是它，同时记在 menuPct；写入后不变），没有（0 或不在 0–100 之间）再看存档的统计），另加 platform: xbox，以及 auto：游戏的自动存档（ASAV 头 +0x150 的自动存档标志不是 0，或标题以 (Autosave) 开头）为 true，页面把它叫作 Autosave 并像 PS5 的 memory.dat 一样提醒。所有编辑功能照常；准备（Prepare）不经过 GarlicSaves 和传输库（没有 encrypting、importing），之后 readyToUpload 为 true。
 - POST /api/xbox_write：任务 stage 依次 xbox_packing → xbox_writing → xbox_written。VODKA（vodka.exe、vodka-official.exe、vodka-launcher.exe）在运行时拒绝（xbox_running，detail 列出程序名）。每个准备好的存档：它的最新完整版本和每个文件的 sha256 必须还是读取（或上次写入）时的，否则 xbox_stale（游戏之后又存过档，什么都不写）；用游戏代码打包；整个版本文件夹先复制到 DATA\xbox_backups\<YYYYmmdd-HHMMSS>\<用户>\<容器>\<存档文件夹>\v<N>\（从不覆盖，只保留最新的 30 组，写完才清理）；然后像 VODKA 自己提交存档那样写一个新版本：在旁边建 v<N+1>.new（N 是那里最大的版本号，坏的也算），放进新的 0 和 1、复制 manifest 和 blobs，每个文件都刷到磁盘；读回：文件的 sha256 必须是打包出来的、manifest 完整，辅助进程把新的 0 解开必须正好是编辑的 JSAV；提交前再查一次存档没变、VODKA 没在运行；最后一次重命名成 v<N+1>。原来的 v<N> 从不改动（VODKA 以后自己删掉它）。提交前任何一步失败都删掉 v<N+1>.new，存档保持原样，并报错（xbox_verify_failed、xbox_write_failed、xbox_helper_failed、xbox_running）；中途停掉只会留下 v<N+1>.new，VODKA 一看到就删。提交后读不回时把 v<N+1> 拿掉（xbox_verify_failed），拿不掉时 xbox_restore_failed。查不了 VODKA 是否在运行时（进程列表读不出）拒绝：xbox_running_unknown。存档的 JSAV 大于 4 MiB（或游戏自己在这个存档里写过的更大的大小）时拒绝：file_too_big。备份组在确认第一个存档没变之后才建，没有文件的备份组会被删掉、不算进 30 组。写成功的存档马上记进 account.json 的 src（新的相对路径、版本号、sha256；记不下来时 xbox_write_failed，存档已经写好），会话从写入的内容重新开始（槽位不再标成已修改），所以可以接着改、再写。历史里记一行，带 platform: xbox。写入时退出程序返回 409 busy。
 - POST /api/restore 在 Xbox 会话里是“放回我的原档”（任务 kind xbox_restore，stage 同上）：这次会话写过的存档用 xbox\ 里的副本按同样的检查和备份写回去，只准备过的修改直接丢掉。
 - Xbox 会话里，PS5 才有的接口返回 409 xbox_mode：choose_account、ps5pro、ipv6_on、pair、download、refresh_users、account、upload、upload_only、forget_account、open_export、test_mode。旧 PS5 会话的 restore_session 不会打开 Xbox 会话，PS5 的会话也从不运行 Xbox 的代码（只看槽位的 platform 和 console.platform）。
-- 错误码：xbox_not_found（没有 VODKA 存档）、xbox_no_game（游戏 exe 不在）、xbox_no_saves（VODKA 里还没有剧情存档）、xbox_game_version（不支持的游戏版本）、xbox_running、xbox_running_unknown、xbox_stale、xbox_helper_failed、xbox_backup_failed、xbox_verify_failed、xbox_write_failed、xbox_restore_failed、xbox_mode。
+- 错误码：xbox_not_found（没有 VODKA 存档）、xbox_no_game（游戏 exe 不在）、xbox_no_saves（VODKA 里还没有剧情存档）、xbox_game_version（不支持的游戏版本）、xbox_running、xbox_running_unknown、xbox_stale、xbox_helper_failed、xbox_backup_failed、xbox_verify_failed、xbox_write_failed、xbox_restore_failed、xbox_mode，以及 POST /api/xbox_paths 的 xbox_bad_saves（选的文件夹里和上面都没有 VODKA 存档）、xbox_bad_game（选的文件夹里没有游戏 exe）。
+- POST /api/xbox_paths（2026-12-14，在 no_console 检查之前）：body {"saves": 文件夹, "game": 文件夹或 exe}（可只给一个），或 {"pick": "saves" | "game"}（先打开系统的文件夹对话框，也能选文件；关掉对话框时回 {"ok": true, "cancelled": true}），或 {}（「重新查找」：只重新找一遍），或 {"look": true}（只回 where，什么都不做）。选的存档文件夹可以是数据文件夹本身、它的 7952987A、saves、某个用户、某个容器、某个存档或版本文件夹，或者里面有数据文件夹的文件夹（如 VODKA 自己的文件夹）：都换成数据文件夹（xbox_saves.normalise_data）；里面必须有剧情存档，否则 409 xbox_bad_saves 或 xbox_no_saves。选的游戏可以是文件夹（或往下一层）或 exe 本身（normalise_game），找不到 exe 时 409 xbox_bad_game；辅助进程必须认得这个游戏（xbox_crypt.py check EXE），否则 409 xbox_game_version。有一个被拒绝时什么都不存。通过后存进 DATA\xbox_paths.json。之后存档和游戏都在、又没有任务在跑时，马上开始读取（任务 kind xbox_open，回答里 job 是它的编号；页面在有没写入的修改时先问过用户）。回答：{"ok": true, "job": 编号或 null, "kept": ["data", "game"] 中存下的, "where": {"dataPath", "gamePath", "dataFrom", "gameFrom", "dataFound", "gameFound", "saves"}}，dataPath / gamePath 只有文件夹的最后两层名字（如 "…\\Games\\vodka-data"），从不给完整路径；state 里没有任何文件夹名字（页面在 state.xbox 的 dataFound、gameFound、savesFound、dataFrom、gameFrom 变化时用 {"look": true} 再问一次）。手机页面不能调用（和 pick_folder 一样）。
+- state.xbox 另有 savesFound（数据文件夹里有剧情存档）、ready（存档和游戏都在，Windows，而且游戏版本没被拒绝过）、dataFrom、gameFrom（见「位置」）。
+- 2026-12-15：用户选的文件夹（chosen）不在了（换了盘符、移走了）时跳过它，用后面的（VODKA 的设置、默认文件夹），state.xbox.dataGone / gameGone 为 true，页面说一声；环境变量 GSE_XBOX_* 给出的照用不误。POST /api/xbox_paths {"forget": "saves" | "game"} 把用户选的那个去掉（页面的「使用 VODKA 的设置」），之后和 {} 一样重新查找。存下的选择因为设了 GSE_XBOX_DATA / GSE_XBOX_GAME 而不会用到时，回答的 envWins 列出它（["data"] 和 / 或 ["game"]），页面说一声。{"look": true} 每次都重新找一遍。
+- 2026-12-15：state.xbox.gameOk：辅助进程已经认得这个游戏 exe（同一路径、大小、修改时间）为 true，拒绝过（另一个游戏版本）为 false，还没查过为 null。为 false 时 ready 为 false，POST /api/xbox_paths 不再开始读取，健康检查的 xboxGame 行为 fail（需要 v1.0.2.1）；健康检查在还没查过时自己查一次。state.xbox.lastError：读取（xbox_open）上次因为 xbox_game_version、no_story_slot、xbox_no_saves、xbox_not_found、xbox_no_game 失败时的 {"code", "detail"}，只在现在用的还是那两个文件夹时给出，读取成功就清掉；开始页一直显示它，不显示「打开 Xbox 存档」。
+- 2026-12-15：state 每秒一次的轮询不再等磁盘：第一次以后，找文件夹、数存档（读每个存档头）超过 5 秒的结果在后台线程里重新找（同时只有一个），轮询拿上一次的结果；public_state 在 LOCK 外面做第一次。
+
+### Xbox 版（state.xboxOnly，2026-12-14）
+
+这个分支默认是只有 Xbox（VODKA）的版本：编辑器启动时（main）engine/app.py 的 XBOX_ONLY 为 True；环境变量 GSE_PS5=1 时 XBOX_ONLY 为 False，编辑器就是原来的 PS5 编辑器（Xbox 存档仍是上面的试用卡片）。state.xboxOnly 把它告诉页面。XBOX_ONLY 时：
+
+- 启动（main）：不检查 GarlicSaves 是否能连上，不自动连 PS5（auto_connect），不在局域网里找 PS5，不向 Astra XO 服务器问新成员；STATE.network 直接是 {"ok": true, "proxy": false}。然后找 VODKA 的存档和游戏（见「位置」），都在时马上开始读取（xbox_autostart：任务 kind xbox_open），页面不用点任何按钮就打开存档。
+- public_state：network 总是 {"ok": true, "proxy": false}；garlic、members、whatsNew、commUser、limits 为 null；community、commLogin、lab、libeditAvailable 为 false；phone.available 为 false；ipv6 为 null（不读这台电脑的网卡）。
+- 这些接口返回 409 xbox_mode（detail：这个版本只编辑 Xbox（VODKA）存档，GSE_PS5=1 启动 PS5 编辑器）：discover、console、garlic_site、garlic_key、garlic_login、garlic_login_cancel、open_discord、choose_account、ps5pro、ipv6_on、pair、download、refresh_users、account、upload、upload_only、forget_account、open_export、test_mode、swap_folder、comm_signin、comm_list、comm_share、comm_get、friend_send、friend_get、phone_start，以及（2026-12-15）swap、swap_many、swap_sources、swap_cars、swap_label、backups、backup_restore、friend_sent、friend_delete、news_seen、members_seen、phone_info、phone_stop 和所有 comm_*、lab*、libedit_* 接口（XBOX_ONLY_OFF、XBOX_ONLY_OFF_PREFIX）。GET 的社区存档图片（/pic/k/…）和草稿图片回 404。
+- 2026-12-15：GET / 和 /index.html 发出去时 <html> 带 data-edition="xbox"，标题是 GTA VI Save Editor，图标换成一个简单的 SVG（文件本身不变，还是 PS5 编辑器的）。页面在第一个 state 到来之前就按这个画 Xbox 版（没有 PS5、Discord、社区存档的卡片）。GET /api/ping 另有 edition："xbox" 或 "ps5"；启动时端口上已有另一个版本（或没有 edition 的旧编辑器）在跑时，不打开它的页面，在终端说明原因并以 1 退出。POST /api/network 直接回 {"ok": true, "proxy": false}，不去连 GarlicSaves。
+- 测试：只 import app 的引擎（引擎测试先清掉所有 GSE_ 变量，以及辅助进程）XBOX_ONLY 为 False，就是 PS5 编辑器；XBOX_ONLY 由编辑器启动时的 main() 设定。engine\test_xbox_saves.py 自己把它设为 True，测 Xbox 版。
+- POST /api/diagnose（健康检查）只有这几行：xboxSaves（存档文件夹：最后两层名字、是谁给出的、剧情存档个数）、xboxGame（游戏文件夹和游戏版本，见 gameOk）、vodka（VODKA 是否在运行，info）、disk、app（编辑器数据文件夹也只给最后两层名字）。
+- 页面：开始页是「你的 Xbox 存档」：两个文件夹（存档、游戏）各自找到了没有，没找到时有「选择存档文件夹」「选择游戏文件夹」，找到了有「更改」，还有「重新查找」；读取失败时的错误页回到这里。步骤是 存档 → 修改存档 → 写入 Xbox。左边一栏只有标题（GTA VI Save Editor 和 Xbox 标签，没有 Astra XO 的名字和图标）、存档医生、步骤、工具（历史、健康检查、关于）和 Xbox 卡片（存档个数、重新读取、放回我的原档、两个文件夹和「更改」）；没有 Discord、新成员、社区存档、分享给好友、PSN 账号、GarlicSaves 密钥、找 PS5、新闻、隐藏 IP、存档互换。
 
 ## job.stage
 

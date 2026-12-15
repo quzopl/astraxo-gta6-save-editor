@@ -176,10 +176,11 @@ user, picked = xbox_saves.pick_user(DATA)
 check(user == U1 and len(picked) == 2, 'D the user who saved last is picked')
 check(xbox_saves.story_slots(DATA, 'nobody') == [] and xbox_saves.pick_user(TMP / 'none') == (None, []), 'D no user, no data folder: nothing, no error')
 
-old_env = {k: os.environ.get(k) for k in ('APPDATA', 'GSE_XBOX_DATA', 'GSE_XBOX_GAME')}
+old_env = {k: os.environ.get(k) for k in ('APPDATA', 'LOCALAPPDATA', 'GSE_XBOX_DATA', 'GSE_XBOX_GAME', 'GSE_XBOX_NO_AUTODETECT')}
 for k in old_env:
     os.environ.pop(k, None)
 os.environ['APPDATA'] = str(TMP / 'appdata')
+os.environ['LOCALAPPDATA'] = str(TMP / 'local')          # VODKA's default data folder would be here: none yet
 check(xbox_saves.find_paths() == (None, None), 'D no VODKA settings: no folders')
 cfgdir = TMP / 'appdata' / 'app.skuza.vodka'; cfgdir.mkdir(parents=True)
 (cfgdir / 'launcher-config.json').write_text(json.dumps({'paths': {'dataDir': str(DATA), 'gameDir': str(TMP / 'game')}}), 'utf-8')
@@ -188,6 +189,71 @@ os.environ['GSE_XBOX_DATA'] = str(TMP / 'elsewhere'); os.environ['GSE_XBOX_GAME'
 check(xbox_saves.find_paths() == (TMP / 'elsewhere', TMP / 'g' / 'game.exe'), 'D GSE_XBOX_DATA and GSE_XBOX_GAME (an exe) override them')
 os.environ['GSE_XBOX_GAME'] = str(TMP / 'g')
 check(xbox_saves.find_paths()[1] == TMP / 'g' / xbox_saves.GAME_EXE, 'D GSE_XBOX_GAME as the game folder')
+
+# ---- P: where the saves and the game are: the order (env > the user's choice > VODKA's settings > VODKA's default
+# folder), a chosen folder made the data folder, a chosen game the exe, the Autosave's flag ----
+os.environ.pop('GSE_XBOX_DATA'); os.environ.pop('GSE_XBOX_GAME')
+xbox_saves.CHOICE['file'] = TMP / 'editor-choice' / 'xbox_paths.json'
+w = xbox_saves.find_where()
+check((w['data'], w['dataFrom'], w['gameFrom']) == (DATA, 'vodka', 'vodka'), "P nothing chosen: VODKA's settings", w)
+xbox_saves.write_choice(data=TMP / 'mine', game=TMP / 'mygame')
+w = xbox_saves.find_where()
+check((w['data'], w['game'], w['dataFrom'], w['gameFrom'], w['dataGone'], w['gameGone']) == (DATA, TMP / 'game' / xbox_saves.GAME_EXE, 'vodka', 'vodka', True, True),
+      "P a chosen folder and game that are not there (a drive letter changed): passed over for VODKA's settings, and said", w)
+xbox_saves.saves_root(TMP / 'mine').mkdir(parents=True); (TMP / 'mygame').mkdir(); (TMP / 'mygame' / xbox_saves.GAME_EXE).write_bytes(b'MZ')
+w = xbox_saves.find_where()
+check((w['data'], w['game'], w['dataFrom'], w['gameFrom'], w['dataGone']) == (TMP / 'mine', TMP / 'mygame' / xbox_saves.GAME_EXE, 'chosen', 'chosen', False),
+      "P the user's choice comes before VODKA's settings (a game folder gives its exe)", w)
+os.environ['GSE_XBOX_DATA'] = str(TMP / 'elsewhere')
+w = xbox_saves.find_where()
+check((w['data'], w['dataFrom'], w['gameFrom']) == (TMP / 'elsewhere', 'env', 'chosen'), 'P GSE_XBOX_DATA comes before the choice; each path on its own', w)
+os.environ.pop('GSE_XBOX_DATA')
+xbox_saves.write_choice(data=None)
+w = xbox_saves.find_where()
+check((w['data'], w['dataFrom'], w['gameFrom']) == (DATA, 'vodka', 'chosen') and json.loads(xbox_saves.CHOICE['file'].read_text('utf-8')) == {'game': str(TMP / 'mygame')},
+      'P a choice taken back: that path comes from VODKA again, the other stays chosen', w)
+xbox_saves.write_choice(game=None)
+shutil.rmtree(TMP / 'mine'); shutil.rmtree(TMP / 'mygame')      # (the folder that holds the data folder is chosen below)
+os.environ['GSE_XBOX_NO_AUTODETECT'] = '1'
+check(xbox_saves.find_paths() == (None, None), "P GSE_XBOX_NO_AUTODETECT: VODKA's settings and default folder are not read")
+os.environ.pop('GSE_XBOX_NO_AUTODETECT')
+(cfgdir / 'launcher-config.json').unlink()
+check(xbox_saves.find_paths() == (None, None), "P no settings, no default folder: nothing")
+(TMP / 'local' / 'larp' / 'data').mkdir(parents=True)
+w = xbox_saves.find_where()
+check((w['data'], w['dataFrom'], w['game']) == (TMP / 'local' / 'larp' / 'data', 'default', None), "P VODKA's default data folder (%LOCALAPPDATA%\\larp\\data) when it is there; the game has none", w)
+(TMP / 'vodka-app' / 'data').mkdir(parents=True)
+(cfgdir / 'launcher-config.json').write_text(json.dumps({'paths': {'larpExe': str(TMP / 'vodka-app' / 'vodka.exe')}}), 'utf-8')
+w = xbox_saves.find_where()
+check((w['data'], w['dataFrom']) == (TMP / 'vodka-app' / 'data', 'default'), 'P a data folder beside vodka.exe (a portable VODKA) comes first', w)
+(cfgdir / 'launcher-config.json').write_text(json.dumps({'paths': {'dataDir': str(DATA), 'gameDir': str(TMP / 'game')}}), 'utf-8')
+check(xbox_saves.read_choice() == {} and not xbox_saves.CHOICE['file'].with_name('xbox_paths.json.tmp').exists(), 'P the choice file is written whole (no .tmp left)')
+CONT_DIR = xbox_saves.saves_root(DATA) / U1 / CONT
+SAVE_DIR = CONT_DIR / xbox_saves.container_dir_name('SARC0001')
+picks = {'the data folder': DATA, 'its 7952987A folder': DATA / '7952987A', 'the saves folder': xbox_saves.saves_root(DATA),
+         "a user's folder": xbox_saves.saves_root(DATA) / U1, 'a container': CONT_DIR, "a save's folder": SAVE_DIR,
+         'a version folder': SAVE_DIR / 'v3', 'a file in it': SAVE_DIR / 'v3' / '0', 'the folder that holds the data folder': TMP}
+got = {k: xbox_saves.normalise_data(p) for k, p in picks.items()}
+check(all(v == DATA for v in got.values()), 'P a chosen folder becomes the data folder: ' + ', '.join(picks), {k: str(v) for k, v in got.items() if v != DATA})
+(TMP / 'empty').mkdir()
+check(xbox_saves.normalise_data(TMP / 'empty') is None and xbox_saves.normalise_data(TMP / 'not-there') is None,
+      'P a folder with no VODKA saves in it or above it: none')
+(TMP / 'games' / 'GTA VI').mkdir(parents=True)
+gexe = TMP / 'games' / 'GTA VI' / xbox_saves.GAME_EXE; gexe.write_bytes(b'MZ')
+check(xbox_saves.normalise_game(gexe.parent) == gexe and xbox_saves.normalise_game(gexe) == gexe and xbox_saves.normalise_game(TMP / 'games') == gexe,
+      'P a chosen game: its folder, the exe itself, or the folder one up')
+(TMP / 'games' / 'notes.txt').write_text('x', 'utf-8')
+check(xbox_saves.normalise_game(TMP / 'empty') is None and xbox_saves.normalise_game(TMP / 'games' / 'notes.txt') is None,
+      'P a folder without the game, or a file that is no exe: none')
+sp = xbox_saves.short_path(gexe.parent)
+check(sp.endswith(os.sep.join(['games', 'GTA VI'])) and str(TMP) not in sp and sp.startswith('…'), 'P the page sees the last two names of a folder only', sp)
+check(xbox_saves.count_story(DATA) == 3 and xbox_saves.count_story(TMP / 'empty') == 0 and xbox_saves.count_story(None) == 0,
+      'P count_story: the story saves of every user (no hashing), 0 when none')
+auto_h = bytearray(asav('(Autosave) Moses', 'SARC0015', 1796500000, 31.68)); auto_h[0x152] = 1
+version(U1, 'SARC0015', 1, bytes(auto_h))
+infos = {s['name']: s['info'] for s in xbox_saves.story_slots(DATA, U1)}
+check(infos['SARC0015']['autosave'] is True and infos['SARC0001']['autosave'] is False and infos['SARC0002']['autosave'] is False,
+      'P the Autosave is known by its header flag (+0x150), a save made by hand has none', {k: v['autosave'] for k, v in infos.items()})
 
 # ---- W: write_one with a fake helper ----
 CALLS = []
@@ -217,6 +283,8 @@ def fake_runner(args, timeout):
         Path(args[5]).write_bytes(old0[:xbox_crypt.HDR] + j[4:])
         Path(args[6]).write_bytes(old1[:0x100] + hashlib.sha256(j).digest()[:0x28])
         return 0, json.dumps({'ok': True}), ''
+    if args[0] == 'check':                     # the game build: FAKE['check'] 'game' refuses it as another version
+        return (1, json.dumps({'ok': False, 'error': 'game_version'}), '') if FAKE.get('check') == 'game' else (0, json.dumps({'ok': True}), '')
     return 1, json.dumps({'ok': False, 'error': 'usage'}), ''
 
 
@@ -392,8 +460,19 @@ check(a != b and a.is_dir() and b.is_dir(), 'W two writes in the same second get
 os.environ['GSE_XBOX_DATA'] = str(DATA)
 os.environ['GSE_XBOX_GAME'] = str(EXE)
 import app
+prev_ps5 = os.environ.pop('GSE_PS5', None)
+check(app.XBOX_ONLY is False and app.xbox_only_wanted() is True,
+      'E an imported engine is the PS5 editor; the editor’s start (main) is the Xbox edition when GSE_PS5 is not set')
+os.environ['GSE_PS5'] = '1'
+check(app.xbox_only_wanted() is False, 'E GSE_PS5=1: the PS5 editor')
+if prev_ps5 is None:
+    os.environ.pop('GSE_PS5')
+else:
+    os.environ['GSE_PS5'] = prev_ps5
+app.XBOX_ONLY = True                  # the Xbox (VODKA) edition, as main() makes it, for the checks below
 app.DATA = TMP / 'editor'; app.DATA.mkdir()
 app.XBOX_BACKUPS = app.DATA / 'xbox_backups'; app.HISTORY_FILE = app.DATA / 'history.jsonl'
+xbox_saves.CHOICE['file'] = app.DATA / 'xbox_paths.json'      # never the project's own data folder
 app._xbox_runner = fake_runner
 if os.name == 'nt':
     app.job_xbox_open()
@@ -406,6 +485,12 @@ if os.name == 'nt':
     check(st['xbox']['on'] and st['xbox']['slots'] == len(st['slots']) >= 3 and st['xbox']['user'] == U1, 'E state.xbox: on, user, saves', st['xbox'])
     names = [s['file'] for s in st['slots']]
     check('SARC0001' in names and 'Player' not in ' '.join(names), 'E the story saves are the slots', names)
+    by = {s['file']: s for s in st['slots']}
+    check(by['SARC0015'].get('auto') is True and by['SARC0001'].get('auto') is False, 'E the Autosave slot is marked auto (the page names it and warns)')
+    check(by['SARC0015']['progress'] == 31.7 and by['SARC0001']['progress'] == 31.5, "E a slot's progress is the header's % (the game's Load menu)",
+          {k: v['progress'] for k, v in by.items()})
+    check(st['xboxOnly'] is app.XBOX_ONLY and st['xbox']['ready'] is True and st['xbox']['dataFrom'] == 'env'
+          and 'dataPath' not in st['xbox'], 'E state.xbox: ready, what named the folders, and no folder name in the state')
     acc = json.loads((sess / 'account.json').read_text('utf-8'))
     check(acc['platform'] == 'xbox' and all(not Path(v['rel']).is_absolute() for v in acc['src'].values()), 'E account.json: platform xbox, relative places')
     check((sess / 'xbox' / 'SARC0001' / '0').is_file() and (sess / 'dec' / 'SARC0001' / 'SARC0001').read_bytes()[:4] == b'JSAV'
@@ -478,6 +563,96 @@ if os.name == 'nt':
     except app.Fail as e:
         refused = e.code
     check(refused == 'xbox_stale', 'E the game saved since it was read: Write to Xbox refuses (xbox_stale)', refused)
+
+    # Choose save folder / Choose game folder (POST /api/xbox_paths), the Xbox-only edition's state and Health check
+    def post(body):
+        try:
+            return app.xbox_paths_post(body)
+        except app.Fail as e:
+            return e.code
+
+    def wait_job():
+        for _ in range(300):
+            if app.JOB['status'] != 'running':
+                return app.JOB['status']
+            time.sleep(0.05)
+        return 'still running'
+    os.environ.pop('GSE_XBOX_DATA'); os.environ.pop('GSE_XBOX_GAME')
+    os.environ['GSE_XBOX_NO_AUTODETECT'] = '1'
+    app.XBOX_PATHS['t'] = 0
+    look = post({'look': True})
+    check(look['where']['dataFound'] is False and look['where']['dataPath'] is None and app.xbox_view()['ready'] is False,
+          'E nothing set: the page is told nothing was found', look)
+    check(post({'saves': str(TMP / 'empty')}) == 'xbox_bad_saves' and not (app.DATA / 'xbox_paths.json').exists(),
+          'E a chosen folder with no VODKA saves: refused (xbox_bad_saves), nothing kept')
+    check(post({'game': str(TMP / 'empty')}) == 'xbox_bad_game', 'E a chosen game folder without the exe: refused (xbox_bad_game)')
+    FAKE['check'] = 'game'
+    check(post({'game': str(gexe)}) == 'xbox_game_version' and not (app.DATA / 'xbox_paths.json').exists(),
+          'E a game the helper refuses: xbox_game_version, nothing kept')
+    FAKE['check'] = ''
+    r = post({'saves': str(xbox_saves.saves_root(DATA) / U1)})
+    kept = json.loads((app.DATA / 'xbox_paths.json').read_text('utf-8'))
+    check(isinstance(r, dict) and r['job'] is None and kept == {'data': str(DATA)} and r['where']['dataFrom'] == 'chosen'
+          and r['where']['saves'] >= 3 and r['where']['dataPath'] == '…' + os.sep + os.path.join(TMP.name, 'vodka-data'),
+          'E a user folder chosen: the data folder is kept; no game yet, so nothing is read; the page sees short names only', r)
+    app.STATE['session'] = None
+    r = post({'game': str(gexe.parent)})
+    status = wait_job()
+    check(isinstance(r, dict) and r['job'] and json.loads((app.DATA / 'xbox_paths.json').read_text('utf-8')) == {'data': str(DATA), 'game': str(gexe)}
+          and status == 'done' and app.JOB['kind'] == 'xbox_open' and app.STATE['session'] and app.xbox_mode(),
+          'E then the game chosen: both kept, and the saves are read at once (xbox_open)', [r, status, app.JOB.get('error')])
+    check(post({'saves': str(TMP / 'not-there'), 'game': str(gexe)}) == 'xbox_bad_saves'
+          and json.loads((app.DATA / 'xbox_paths.json').read_text('utf-8'))['data'] == str(DATA), 'E one of two refused: nothing kept')
+    st = app.public_state()
+    if app.XBOX_ONLY:
+        check(st['xboxOnly'] is True and st['garlic'] is None and st['network'] == {'ok': True, 'proxy': False} and st['members'] is None
+              and st['whatsNew'] is None and st['community'] is False and st['phone']['available'] is False,
+              'E Xbox-only edition: no GarlicSaves key, no network wait, no members, news or community in the state')
+        check({'/api/discover', '/api/console', '/api/pair', '/api/download', '/api/garlic_login', '/api/garlic_key'} <= app.XBOX_ONLY_OFF
+              and '/api/xbox_paths' not in app.XBOX_ONLY_OFF and '/api/xbox_write' not in app.XBOX_ONLY_OFF,
+              'E Xbox-only edition: the PS5 and GarlicSaves routes are refused, the Xbox ones are not')
+        rows = {c['id']: c for c in app.diagnose()}
+        check(set(rows) == {'xboxSaves', 'xboxGame', 'vodka', 'disk', 'app'} and rows['xboxSaves']['status'] == 'ok' and rows['xboxGame']['status'] == 'ok'
+              and str(TMP) not in rows['xboxSaves']['detail'], 'E Xbox-only Health check: save folder, game, VODKA, disk, app (no GarlicSaves, no PS5)', rows)
+        check(str(app.DATA) not in rows['app']['detail'], 'E Xbox-only Health check: no full path of the editor’s data folder', rows['app'])
+        check(all(app.XBOX_ONLY and (r in app.XBOX_ONLY_OFF or r.startswith(app.XBOX_ONLY_OFF_PREFIX)) for r in
+                  ('/api/comm_vote', '/api/comm_photo', '/api/swap', '/api/swap_sources', '/api/backups', '/api/friend_sent', '/api/lab_send',
+                   '/api/libedit_open', '/api/phone_info', '/api/news_seen'))
+              and not any(r.startswith(app.XBOX_ONLY_OFF_PREFIX) for r in ('/api/xbox_paths', '/api/xbox_open', '/api/patch', '/api/doctor', '/api/inspect')),
+              'E Xbox-only edition: Community, Friends, Save Swap, backups, phone, Claude Lab and library routes are refused too; the Xbox ones are not')
+        page = (Path(app.UI) / 'index.html').read_bytes()
+        xi = app.xbox_index(page).decode('utf-8')
+        check('data-edition="xbox"' in xi and '<title>GTA VI Save Editor</title>' in xi and 'astraxo-mark.png' not in xi and 'AstraXO' not in xi
+              and app.xbox_index(page) != page, 'E Xbox-only edition: index.html is served marked Xbox, with a plain title and icon (no Astra XO name or logo)')
+        check(app.ping_info()['edition'] == 'xbox', 'E /api/ping says the edition (an older editor on the port is not reopened)')
+        # the last refusal of Read from Xbox stays for those folders (the start screen); the game build refused is said
+        app.STATE['session'] = None
+        FAKE['unpack'] = 'game'
+        app.XBOX_GAME.update(key=None, ok=None)
+        r = post({})
+        wait_job()
+        FAKE['unpack'] = 'ok'
+        x = app.xbox_view()
+        check(isinstance(r, dict) and r['job'] and app.JOB['status'] == 'error' and x['lastError'] and x['lastError']['code'] == 'xbox_game_version'
+              and x['gameOk'] is False and x['ready'] is False, 'E a game build the helper refuses at Read: kept as lastError, gameOk false, not ready', [r, x])
+        r = post({})
+        check(isinstance(r, dict) and r['job'] is None, 'E Search again with that game: nothing is read again (the start screen says why)', r)
+        check(app.diagnose() and {c['id']: c for c in app.diagnose()}['xboxGame']['status'] == 'fail', 'E Health check: the game row says the version is not supported')
+        app.XBOX_GAME.update(key=None, ok=None)
+        r = post({})
+        wait_job()
+        x = app.xbox_view()
+        check(isinstance(r, dict) and r['job'] and app.JOB['status'] == 'done' and x['lastError'] is None and x['gameOk'] is True and x['ready'] is True,
+              'E a read that works forgets the refusal', [r, x])
+        # Use VODKA's settings: the choice taken back; a choice kept while GSE_XBOX_DATA is set is said to be unused
+        r = post({'forget': 'game'})
+        check(isinstance(r, dict) and json.loads((app.DATA / 'xbox_paths.json').read_text('utf-8')) == {'data': str(DATA)} and r['where']['gameFound'] is False,
+              'E {forget:"game"}: the chosen game is taken back (with no VODKA settings here: not found)', r)
+        os.environ['GSE_XBOX_DATA'] = str(TMP / 'elsewhere')
+        r = post({'saves': str(DATA)})
+        os.environ.pop('GSE_XBOX_DATA')
+        check(isinstance(r, dict) and r['envWins'] == ['data'] and r['kept'] == ['data'], 'E a save folder chosen while GSE_XBOX_DATA is set: kept, and said to be unused (envWins)', r)
+    os.environ.pop('GSE_XBOX_NO_AUTODETECT')
 else:
     print('SKIP E: Xbox saves need Windows')
 

@@ -1,9 +1,18 @@
 r"""Xbox story saves of GTA VI kept by the VODKA emulator on this PC (Trial, 2026-12-14): where they are, which version
 folder of each save the emulator loads, and an edited save written back into it, with a backup first and a read-back after.
 
-Where: VODKA's own settings (%APPDATA%\app.skuza.vodka\launcher-config.json) name its data folder (paths.dataDir) and the
-game's folder (paths.gameDir, which holds game_scarlett_master.exe). GSE_XBOX_DATA (the data folder) and GSE_XBOX_GAME (the
-game's folder or its exe) override them, for tests and unusual setups.
+Where (find_paths; the data folder and the game each on their own, the first that names one):
+1. GSE_XBOX_DATA (the data folder) and GSE_XBOX_GAME (the game's folder or its exe), for tests and unusual setups;
+2. the user's own choice in the editor (Choose save folder / Choose game folder), kept in the file CHOICE['file'] names
+   (app.py: DATA\xbox_paths.json);
+3. VODKA's own settings (%APPDATA%\app.skuza.vodka\launcher-config.json): its data folder (paths.dataDir) and the game's
+   folder (paths.gameDir, which holds game_scarlett_master.exe);
+4. VODKA's default data folder when it exists (VODKA's larp-core config.rs: a `data` folder beside vodka.exe, the
+   launcher's paths.larpExe, else %LOCALAPPDATA%\larp\data). The game has no default.
+A chosen path that is not there any more (a drive letter changed) is passed over for 3 and 4; the page says so.
+GSE_XBOX_NO_AUTODETECT=1 leaves out 3 and 4 (tests). A folder the user chooses may be the data folder, its 7952987A
+folder, the saves folder, a user's or a container's folder or a save's own: normalise_data finds the data folder from it.
+A chosen game may be its folder or the exe (normalise_game).
 
 The saves: <data>\7952987A\saves\<user>\<container>\<save name>~<hash>\v<N>\ holding blob 0 (the save), blob 1 (its
 header), manifest (u32-length-prefixed strings: the save's name, its display name, the blob names) and, in newer versions,
@@ -75,19 +84,150 @@ def _cfg_path(cfg, key):
     return Path(v) if isinstance(v, str) and v.strip() else None
 
 
+CHOICE = {'file': None}         # app.py: DATA\xbox_paths.json, {"data": folder, "game": exe}: the user's own choice
+
+
+def read_choice():
+    """{'data': str, 'game': str} the user chose in the editor ({} when none)."""
+    f = CHOICE['file']
+    if not f:
+        return {}
+    try:
+        v = json.loads(Path(f).read_text('utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return {k: v[k] for k in ('data', 'game') if isinstance(v, dict) and isinstance(v.get(k), str) and v[k].strip()}
+
+
+def write_choice(**paths):
+    """Keep the user's choice (data= and/or game=, a str; None forgets that one), written whole then renamed."""
+    f = CHOICE['file']
+    if not f:
+        raise OSError('no place to keep the choice')
+    v = read_choice()
+    for k, p in paths.items():
+        if k in ('data', 'game'):
+            if p:
+                v[k] = str(p)
+            else:
+                v.pop(k, None)
+    f = Path(f)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_name(f.name + '.tmp')
+    tmp.write_text(json.dumps(v), 'utf-8')
+    os.replace(tmp, f)
+
+
+def default_data(cfg=None):
+    """VODKA's own default data folder, when it exists (larp-core config.rs default_dir): `data` beside vodka.exe (the
+    launcher's paths.larpExe; a portable install), else %LOCALAPPDATA%\\larp\\data. None when neither is there."""
+    cfg = launcher_config() if cfg is None else cfg
+    exe = _cfg_path(cfg, 'larpExe')
+    tries = [exe.parent / 'data'] if exe is not None else []
+    if os.environ.get('LOCALAPPDATA'):
+        tries.append(Path(os.environ['LOCALAPPDATA']) / 'larp' / 'data')
+    for p in tries:
+        try:
+            if p.is_dir():
+                return p
+        except OSError:
+            pass
+    return None
+
+
+def _game_exe(game):
+    return None if game is None else game if game.suffix.lower() == '.exe' else game / GAME_EXE
+
+
+def _there(key, p):
+    """Is a chosen path still there (a drive letter changed, the folder moved): VODKA's saves in it, the game's exe."""
+    try:
+        return saves_root(p).is_dir() if key == 'data' else _game_exe(Path(p)).is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def find_where():
+    """{'data', 'game' (the exe), 'dataFrom', 'gameFrom', 'dataGone', 'gameGone'}: each path a Path (that may not exist)
+    or None when nothing names it; From says what named it: env, chosen, vodka (VODKA's settings), default (VODKA's
+    default folder) or None. A chosen path that is not there any more is passed over (Gone: True) for what comes after it;
+    the GSE_XBOX_* ones are always used as they are."""
+    auto = os.environ.get('GSE_XBOX_NO_AUTODETECT', '').strip() != '1'
+    cfg = launcher_config() if auto else {}
+    mine = read_choice()
+    out = {'data': None, 'game': None, 'dataFrom': None, 'gameFrom': None, 'dataGone': False, 'gameGone': False}
+    for key, env, cfg_key in (('data', 'GSE_XBOX_DATA', 'dataDir'), ('game', 'GSE_XBOX_GAME', 'gameDir')):
+        for src, p in (('env', os.environ.get(env)), ('chosen', mine.get(key)), ('vodka', _cfg_path(cfg, cfg_key) if auto else None),
+                       ('default', (default_data(cfg) if auto else None) if key == 'data' else None)):
+            if p and src == 'chosen' and not _there(key, p):
+                out[key + 'Gone'] = True
+                continue
+            if p:
+                out[key], out[key + 'From'] = Path(p), src
+                break
+    out['game'] = _game_exe(out['game'])
+    return out
+
+
 def find_paths():
     """(the data folder, the game's exe): each a Path (that may not exist) or None when nothing names it."""
-    cfg = launcher_config()
-    env_data, env_game = os.environ.get('GSE_XBOX_DATA'), os.environ.get('GSE_XBOX_GAME')
-    data = Path(env_data) if env_data else _cfg_path(cfg, 'dataDir')
-    game = Path(env_game) if env_game else _cfg_path(cfg, 'gameDir')
-    if game is not None and game.suffix.lower() != '.exe':
-        game = game / GAME_EXE
-    return data, game
+    w = find_where()
+    return w['data'], w['game']
 
 
 def saves_root(data):
     return Path(data) / TITLE_ID / 'saves'
+
+
+def normalise_data(p):
+    """The data folder of a folder the user chose: that folder itself, or the one above it (its 7952987A, saves, user,
+    container or save folder was chosen), or a folder in it (VODKA's own folder, with `data` in it). None when there is
+    no 7952987A\\saves there."""
+    try:
+        p = Path(str(p).strip().strip('"')).expanduser()
+        if p.is_file():
+            p = p.parent
+        if not p.is_dir():
+            return None
+        p = p.absolute()
+        for c in [p, *p.parents]:
+            if saves_root(c).is_dir():
+                return c
+        for c in sorted(x for x in p.iterdir() if x.is_dir()):
+            if saves_root(c).is_dir():
+                return c
+    except (OSError, ValueError, RuntimeError):
+        return None
+    return None
+
+
+def normalise_game(p):
+    """The game's exe of what the user chose: the exe, or the folder that holds game_scarlett_master.exe (or a folder
+    one level down that does). None when it is not there."""
+    try:
+        p = Path(str(p).strip().strip('"')).expanduser()
+        if p.is_file():
+            return p.absolute() if p.suffix.lower() == '.exe' else None
+        if not p.is_dir():
+            return None
+        if (p / GAME_EXE).is_file():
+            return (p / GAME_EXE).absolute()
+        for c in sorted(x for x in p.iterdir() if x.is_dir()):
+            if (c / GAME_EXE).is_file():
+                return (c / GAME_EXE).absolute()
+    except (OSError, ValueError, RuntimeError):
+        return None
+    return None
+
+
+def short_path(p, parts=2):
+    """The last `parts` names of a path, for the page ('…\\games\\GTA VI'): never the whole path."""
+    if p is None:
+        return None
+    names = [n for n in Path(p).parts if n not in ('\\', '/')]
+    tail = names[-parts:]
+    sep = '\\' if os.name == 'nt' else '/'
+    return ('…' + sep if len(names) > parts else '') + sep.join(n.rstrip('\\/') for n in tail)
 
 
 # ---- VODKA's layout (layout.rs) ----
@@ -196,12 +336,19 @@ def file_shas(vdir):
             if f.is_file() and not f.name.endswith('.tmp')}
 
 
+AUTOSAVE_FLAG = slice(0x150, 0x154)     # ASAV header: the autosave flag (0 in a save made by hand; the test PC's Autosave: 0x10000)
+
+
 def _header(blob0):
+    """header_info of blob 0, plus 'autosave': the game's Autosave (its flag in the header)."""
     try:
         with open(blob0, 'rb') as fh:
-            return xbox_crypt.header_info(fh.read(xbox_crypt.HDR))
+            b = fh.read(xbox_crypt.HDR)
+        info = xbox_crypt.header_info(b)
     except (OSError, ValueError, struct.error):
         return None
+    info['autosave'] = any(b[AUTOSAVE_FLAG])
+    return info
 
 
 def users(data):
@@ -212,9 +359,10 @@ def users(data):
         return []
 
 
-def story_slots(data, user):
+def story_slots(data, user, quick=False):
     """The story saves of one VODKA user, by name: [{user, container, dir, name, version, path, rel, shas, info}].
-    rel is the version folder relative to the data folder (what the session notes; no full path)."""
+    rel is the version folder relative to the data folder (what the session notes; no full path). quick: no sha256 of
+    the files (shas None), for a look whether there are any."""
     data, found = Path(data), {}
     root = saves_root(data) / user
     try:
@@ -237,7 +385,7 @@ def story_slots(data, user):
             if not info or not info['story']:
                 continue
             rec = {'user': user, 'container': cont.name, 'dir': sdir.name, 'name': man['name'], 'version': n, 'path': vdir,
-                   'rel': vdir.relative_to(data).as_posix(), 'shas': file_shas(vdir), 'info': info}
+                   'rel': vdir.relative_to(data).as_posix(), 'shas': None if quick else file_shas(vdir), 'info': info}
             had = found.get(man['name'])
             if had is None or info['time'] > had['info']['time']:     # the same save name twice: the newest one
                 found[man['name']] = rec
@@ -252,6 +400,14 @@ def pick_user(data):
         if slots and (not best[1] or max(s['info']['time'] for s in slots) > max(s['info']['time'] for s in best[1])):
             best = (u, slots)
     return best
+
+
+def count_story(data):
+    """How many story saves the data folder holds (all its VODKA users; the files are not hashed). 0 when none."""
+    try:
+        return sum(len(story_slots(data, u, quick=True)) for u in users(data)) if data and saves_root(data).is_dir() else 0
+    except OSError:
+        return 0
 
 
 # ---- the helper (xbox_crypt.py in its own process) ----
@@ -325,6 +481,11 @@ def unpack(exe, blob0, out):
 
 def pack(exe, jsav, old0, old1, out0, out1):
     return helper('pack', exe, jsav, old0, old1, out0, out1)
+
+
+def check_game(exe):
+    """The helper maps the game's exe and checks it is the build the codec knows (else XboxError xbox_game_version)."""
+    return helper('check', exe)
 
 
 # ---- is VODKA running ----

@@ -47,6 +47,14 @@
   // 2026-12-14 Trial: Xbox (VODKA emulator) saves on this PC are open (the engine's console says platform 'xbox'): no PS5,
   // no pairing, no GarlicSaves; Upload is Write to Xbox (xboxWriteView), Restore original is Put back my original
   const xbox = () => state?.console?.platform === 'xbox';
+  // 2026-12-14 the Xbox (VODKA) edition of this fork (engine XBOX_ONLY; GSE_PS5=1 brings the PS5 editor back): no PS5,
+  // GarlicSaves, Astra XO server, Discord or news anywhere; the start screen finds the saves (xoStartView), the steps are
+  // Saves, Edit save, Write to Xbox, and the left column is the title, Save Doctor, the steps, Tools and the Xbox card
+  // review 2026-12-15: before the first state (and with none), the edition index.html was served as (the engine marks the
+  // Xbox one data-edition="xbox"), so the PS5 cards never show for a moment
+  const BOOT_XO = document.documentElement?.dataset?.edition === 'xbox';
+  const xboxOnly = () => state ? state.xboxOnly === true : BOOT_XO;
+  let xoUi = {where:null,sig:'',loading:false,error:''};   // the folders in use (POST /api/xbox_paths {look:true}), a refusal
   const blocked = () => exited || quitting || pending || offline || running() || state?.network?.ok !== true;
   const subnetMismatch = () => state?.console?.sameSubnet === false;
   // Astra XO save limits (user build). The engine prices an upload by the bytes it sends (0.3.2): free when every save file is
@@ -122,7 +130,7 @@
   const libMode = () => view === 'libedit' && !!state?.libedit;
   // 0.7.0 (the owner: "just hide the autosave ... so people don't get confused"): the Autosave is left out of the save
   // list while the account has a normal save; with no normal save it stays (with the warning, autoWarn) so it can be edited.
-  function isAuto(s) { return !!s && (/memory\.dat$/i.test(s.inner || '') || /sce_sdmemory/i.test(s.file || '')); }
+  function isAuto(s) { return !!s && (/memory\.dat$/i.test(s.inner || '') || /sce_sdmemory/i.test(s.file || '') || s.auto === true); }   // 2026-12-14: an Xbox save the engine marks auto (its header's flag)
   function autoHidden(s) { return isAuto(s) && (state?.slots || []).some(x=>!x.locked && !isAuto(x)); }
   function currentSlot() { return libMode() ? state.libedit : state?.slots?.find(s=>s.file === selected); }
   // 2026-12-05 (Trial): the variants fix also goes into every other save of this PS5 user that hides variants (the
@@ -424,6 +432,8 @@
     // Edit a library save (owner build): first in Tools, in the Vice City rainbow (styles.css .nav-lib)
     const lib = state?.libeditAvailable === true ? item('libedit','edit','Edit a library save').replace('class="nav-item ','class="nav-item nav-lib ') : '';
     const labNav = state?.lab === true && !PHONE ? item('lab','sparkle','Claude Lab').replace('class="nav-item ','class="nav-item nav-clab ') : '';   // 0.6.0, owner copy only
+    // 2026-12-14 the Xbox edition: History, Health check, About (no phone, Claude Lab, library, Restore my saves, Test mode)
+    if (xboxOnly()) return `<div class="side-group"><div class="side-title">Tools</div><div class="nav-list">${item('history','clock','History')}${item('health','pulse','Health check')}${item('about','info',t('aboutTitle'))}</div></div>`;
     return `<div class="side-group"><div class="side-title">Tools</div><div class="nav-list">${labNav}${lib}${state?.phone?.available === true && !PHONE ? item('phone','phone','Use on phone').replace('</span></button>','</span><span class="nav-new">New</span></button>') : ''}${item('restore','refresh',t('restoreBtn'))}${item('history','clock','History')}${item('health','pulse','Health check')}${state?.policy?.testMode?.available === true ? item('testmode','flask',t('testModeTitle')) : ''}${item('about','info',t('aboutTitle'))}</div></div>`;
   }
   // Save Swap from a folder: the engine shows the system's folder dialog (the page cannot see this PC's folders), then a job
@@ -447,7 +457,7 @@
   const KEY_WAITS = ['pair','download','refresh_users'];      // the steps that wait for the key (their buttons say why)
   function keyMode() {
     const g = state?.garlic, l = g?.login || {};
-    if (!g || exited || offline || xbox()) return '';
+    if (!g || exited || offline || xbox() || xboxOnly()) return '';
     if (PHONE && g.hasKey && (l.status === 'pending' || l.status === 'error')) return '';   // a new key is the PC's business: the phone cannot close that card
     if (l.status === 'pending') return 'wait';
     // a login that did not finish: the engine's own (l.error) or a request the engine refused (keyUi.error), also on a PC that
@@ -638,19 +648,19 @@
       const tag = r.paid === true ? `<span class="tag paid">${esc(t('histSaveUsed'))}</span>` : r.restored ? '<span class="tag warn">Originals restored</span>' : outsideOnly ? '' : `<span class="tag">${changes.length} ${changes.length === 1 ? 'change' : 'changes'}</span>`;
       return `<article class="hist-item"><div class="hist-top"><div class="hist-who">${icon('user')}<div><strong>${esc(r.account || 'Unknown account')}</strong><small>${esc(r.console || '')} · ${esc(new Date(r.t * 1000).toLocaleString())}</small></div></div>${tag}</div>${changes.length ? `<ul class="hist-changes">${changes.slice(0,8).map(c=>`<li><span>${esc(kindLabel(c.kind))}${c.save ? ` <small>· ${esc(c.save)}</small>` : ''}</span><span class="mono">${c.kind === 'bank' && c.from === c.to ? `<b>${esc(t('mnyMade'))}</b>` : `${histAmount(c.kind, c.from)} → <b>${histAmount(c.kind, c.to)}</b>`}</span></li>`).join('')}${changes.length > 8 ? `<li class="muted">+${changes.length - 8} more</li>` : ''}</ul>` : ''}${outsideOnly ? `<p class="hist-outside">${icon('alert')}<span>${esc(t('histOutside'))} <span class="mono">${esc(outside.join(', '))}</span></span></p>` : ''}</article>`;
     }).join('');
-    const body = a.loading && !items.length ? skeleton(3) : a.error && !items.length ? `<div class="banner" role="alert"><span>${esc(a.error)}</span></div>` : items.length ? tiles + `<div class="hist-list">${rows}</div>` : emptyState('clock','No uploads yet','Finished uploads appear here, newest first, with the account and what changed.');
-    return `<header class="card-head"><h1 id="screen-title" tabindex="-1">History</h1><p>Every upload this app finished: when, which PS5 and account, and what changed.</p></header><div class="card-body"><div class="actions toolbar">${button('← Back','closeView','ghost back-btn')}${button('Refresh','openView','',!!a.loading,'data-view="history"')}${items.length && !histConfirm ? button('Clear history','histClear','ghost',!!a.loading || running()) : ''}</div>${histConfirm ? `<div class="banner" role="alertdialog" aria-label="Clear history"><span><strong>Clear all ${items.length} ${items.length === 1 ? 'upload' : 'uploads'} from History?</strong> Your saves and the PS5 are not touched; only this list is emptied (a copy is kept in the editor’s data folder).</span>${button('Cancel','histCancel','small-btn ghost')}${button('Yes, clear','histClearYes','small-btn primary',!!a.loading)}</div>` : ''}${body}</div>`;
+    const body = a.loading && !items.length ? skeleton(3) : a.error && !items.length ? `<div class="banner" role="alert"><span>${esc(a.error)}</span></div>` : items.length ? tiles + `<div class="hist-list">${rows}</div>` : xboxOnly() ? emptyState('clock',t('xoHistNoneT'),t('xoHistNone')) : emptyState('clock','No uploads yet','Finished uploads appear here, newest first, with the account and what changed.');
+    return `<header class="card-head"><h1 id="screen-title" tabindex="-1">History</h1><p>${xboxOnly() ? esc(t('xoHistDesc')) : 'Every upload this app finished: when, which PS5 and account, and what changed.'}</p></header><div class="card-body"><div class="actions toolbar">${button('← Back','closeView','ghost back-btn')}${button('Refresh','openView','',!!a.loading,'data-view="history"')}${items.length && !histConfirm ? button('Clear history','histClear','ghost',!!a.loading || running()) : ''}</div>${histConfirm ? `<div class="banner" role="alertdialog" aria-label="Clear history"><span><strong>Clear all ${items.length} ${items.length === 1 ? 'upload' : 'uploads'} from History?</strong> ${xboxOnly() ? esc(t('xoHistClear')) : 'Your saves and the PS5 are not touched; only this list is emptied (a copy is kept in the editor’s data folder).'}</span>${button('Cancel','histCancel','small-btn ghost')}${button('Yes, clear','histClearYes','small-btn primary',!!a.loading)}</div>` : ''}${body}</div>`;
   }
   const HEALTH_ICON = {ok:'check',warn:'alert',fail:'x',info:'info'};
   function healthView() {
     const a = aux.health || {}, checks = a.data?.checks || [], bad = checks.filter(c=>c.status === 'fail').length, warn = checks.filter(c=>c.status === 'warn').length;
     const summary = bad ? `${bad} ${bad === 1 ? 'problem' : 'problems'} to fix` : warn ? `${warn} ${warn === 1 ? 'thing' : 'things'} to look at` : 'Everything looks good';
-    const fixButton = c => c.status === 'fail' && c.id === 'key' ? button('Log in to GarlicSaves','garlicLogin','small-btn primary',pending) : c.status !== 'ok' && c.id === 'console' ? button('Change PS5','changeConsole','small-btn',pending || running()) : c.status === 'fail' && c.id === 'paired' ? button('Go to pairing','closeView','small-btn') : '';
+    const fixButton = c => c.status !== 'ok' && ['xboxSaves','xboxGame'].includes(c.id) ? button(t(c.id === 'xboxGame' ? 'xoPickGame' : 'xoPickSaves'),'xoPick','small-btn primary',pending || running(),`data-what="${c.id === 'xboxGame' ? 'game' : 'saves'}"`) : c.status === 'fail' && c.id === 'key' ?button('Log in to GarlicSaves','garlicLogin','small-btn primary',pending) : c.status !== 'ok' && c.id === 'console' ? button('Change PS5','changeConsole','small-btn',pending || running()) : c.status === 'fail' && c.id === 'paired' ? button('Go to pairing','closeView','small-btn') : '';
     const RANK = {fail:0,warn:1,info:2,ok:3};
     const list = `<div class="health-list">${[...checks].sort((a,b)=>(RANK[a.status] ?? 4) - (RANK[b.status] ?? 4)).map(c=>`<div class="health-item ${esc(c.status)}"><span class="health-icon">${icon(HEALTH_ICON[c.status] || 'info')}</span><div class="health-text"><strong>${esc(c.title)}</strong><small>${esc(c.detail)}</small>${c.fix ? `<p class="health-fix">${esc(c.fix)}</p>` : ''}</div>${fixButton(c)}</div>`).join('')}</div>`;
     const top = checks.length ? `<div class="health-summary ${bad ? 'fail' : warn ? 'warn' : 'ok'}">${icon(bad ? 'x' : warn ? 'alert' : 'check')}<strong>${esc(a.loading ? 'Checking…' : summary)}</strong>${a.t ? `<small>checked ${esc(new Date(a.t).toLocaleTimeString())}</small>` : ''}</div>` : '';
     const body = a.loading && !checks.length ? skeleton(6) : a.error && !checks.length ? `<div class="banner" role="alert"><span>${esc(a.error)}</span></div>` : top + list;
-    return `<header class="card-head"><h1 id="screen-title" tabindex="-1">Health check</h1><p>Checks internet, GarlicSaves, your PS5, pairing, network, other transfer apps and disk space, and says how to fix anything red.</p></header><div class="card-body"><div class="actions toolbar">${button('← Back','closeView','ghost back-btn')}${button(a.loading ? 'Checking…' : 'Run check again','rerunHealth','primary',!!a.loading)}</div>${body}</div>`;
+    return `<header class="card-head"><h1 id="screen-title" tabindex="-1">Health check</h1><p>${xboxOnly() ? esc(t('xoHealthDesc')) : 'Checks internet, GarlicSaves, your PS5, pairing, network, other transfer apps and disk space, and says how to fix anything red.'}</p></header><div class="card-body"><div class="actions toolbar">${button('← Back','closeView','ghost back-btn')}${button(a.loading ? 'Checking…' : 'Run check again','rerunHealth','primary',!!a.loading)}</div>${body}</div>`;
   }
   // Save Doctor (Trial, 2026-12-05; the owner: "Save Doctor must be perfect and insanely good, in its own glowing tab with
   // Fix your save under it, not mixed with the editor"). Its own card at the top of the menu and its own page. It reads one
@@ -718,7 +728,7 @@
     if (p.kind === 'watch') return [tv('docWatchT',{who:docWho(p.who),n:p.n}), t('docWatchD'), p.kept ? tv('docKept',{n:p.kept}) : ''];
     if (p.kind === 'hidden') return [tv('docHideT',{who:docWho(p.who),n:p.n}), t('docHideD'), ''];
     if (p.kind === 'variants') return [tv('docVarT',{n:p.n}), t('docVarD'), ''];   // 0.7.4: owned weapon variants the game keeps locked   // 2026-12-06: bought clothes the wardrobe hides
-    if (p.kind === 'size') return [t('docSizeT'), tv('docSizeD',{size:docMb(p.size),room:docMb(p.room)}), t('docSizeFix')];
+    if (p.kind === 'size') return [t(xbox() ? 'xoDocSizeT' : 'docSizeT'),tv('docSizeD',{size:docMb(p.size),room:docMb(p.room)}), t('docSizeFix')];
     if (p.kind === 'wheels') return [tv('docWheelT',{car:p.car || t('docCar')}), t('docWheelD'), p.fix ? '' : t('docTrackNo')];   // 2026-12-05: a car the game built without wheels
     if (p.kind === 'aircraft') return [tv('docAirT',{car:p.car || t('docCar')}), t('docAirD'), p.fix ? '' : t('docTrackNo')];   // 1.1.0: an aircraft in a colour or with parts it never has
     if (p.kind === 'broken') return [t('docBrk_' + p.what), t('docBrkD'), p.fix ? '' : t('docBrkNo')];   // 0.6.0: a broken save structure
@@ -768,7 +778,7 @@
     const b = doc.before;
     if (!doc.after || !b || !d?.ok) return '';
     const fixed = b.problems.filter(p=>doc.fixIds.includes(p.id));
-    return `<section class="doc-after${docFresh()}" role="status"><div class="doc-after-head"><span class="doc-after-ic">${icon('check')}</span><div><strong>${esc(t('docFixedT'))}</strong><small>${esc(t('docFixedD'))}</small></div></div><div class="doc-ba"><div class="ba before"><small>${esc(t('docBefore'))}</small><b>${b.count}</b><span>${esc(t('docProblemsLbl'))}</span></div><span class="ba-arrow" aria-hidden="true">→</span><div class="ba after"><small>${esc(t('docAfter'))}</small><b>${d.count}</b><span>${esc(t('docProblemsLbl'))}</span></div></div>${fixed.length ? `<ul class="doc-fixed">${fixed.map(p=>`<li>${icon('check')}<span>${esc(docText(p, b)[0])}</span></li>`).join('')}</ul>` : ''}<div class="actions">${button(t('docUpload'),'docUpload','primary')}</div></section>`;
+    return `<section class="doc-after${docFresh()}" role="status"><div class="doc-after-head"><span class="doc-after-ic">${icon('check')}</span><div><strong>${esc(t('docFixedT'))}</strong><small>${esc(t(xbox() ? 'xoDocFixedD' : 'docFixedD'))}</small></div></div><div class="doc-ba"><div class="ba before"><small>${esc(t('docBefore'))}</small><b>${b.count}</b><span>${esc(t('docProblemsLbl'))}</span></div><span class="ba-arrow" aria-hidden="true">→</span><div class="ba after"><small>${esc(t('docAfter'))}</small><b>${d.count}</b><span>${esc(t('docProblemsLbl'))}</span></div></div>${fixed.length ? `<ul class="doc-fixed">${fixed.map(p=>`<li>${icon('check')}<span>${esc(docText(p, b)[0])}</span></li>`).join('')}</ul>` : ''}<div class="actions">${button(t(xbox() ? 'xoGoWrite' : 'docUpload'),'docUpload','primary')}</div></section>`;
   }
   // Claude Lab (0.6.0, owner copy only; the owner: "a section between me and you, admin and Claude, no one can see it
   // except me"). Pick a save this PC has (the Save Swap list), write what you want, Send: the editor copies the decrypted
@@ -855,6 +865,8 @@
     const head = `<header class="card-head doc-head"><div class="eyebrow doc-eyebrow">${DOC_SVG}<span>${esc(t('docName'))}</span><em class="trial-chip">${esc(t('trialTag'))}</em></div><h1 id="screen-title" tabindex="-1">${esc(t('docTag'))}</h1><p>${esc(t('docIntro'))}</p></header>`;
     const back = button(t('toolBack'),'closeView','ghost back-btn');
     const slots = docSlots(), slot = docSlot();
+    // 2026-12-15 the Xbox edition: read the Xbox saves first (Open Xbox saves when the start screen found them), no download
+    if (xboxOnly() && (!state?.hasSession || !slots.length)) return `${head}<div class="card-body"><div class="actions toolbar">${back}${button(t('insName'),'inspectOpen','ghost')}</div><div class="doc-empty">${DOC_SVG}<strong>${esc(t('xoDocNoSave'))}</strong><p>${esc(t('xoDocNoSaveD'))}</p><p class="muted small">${esc(t('xoDocNoSaveWhy'))}</p><div class="actions">${state?.xbox?.ready ? button(t(xbox() ? 'xbReread' : 'xbOpen'),'xbox_open','primary',blocked()) : button(t('toolBack'),'closeView','primary')}</div></div></div>`;
     if (!state?.hasSession || !slots.length) return `${head}<div class="card-body"><div class="actions toolbar">${back}${button(t('insName'),'inspectOpen','ghost')}</div><div class="doc-empty">${DOC_SVG}<strong>${esc(t('docNoSave'))}</strong><p>${esc(t('docNoSaveD'))}</p><p class="muted small">${esc(t('docNoSaveWhy'))}</p><div class="actions">${button(t('download'),'download','primary',blocked() || needKey())}</div></div></div>`;   // 0.7.5 (owner: "where to click"): download right here
     const d = doc.slot === slot ? doc.data : null, scanning = doc.loading || (d && !doc.revealed);
     const picker = slots.length > 1 ? `<div class="doc-slots" role="radiogroup" aria-label="${esc(t('docPick'))}">${slots.map(s=>`<button type="button" class="doc-slot${s.file === slot ? ' on' : ''}" role="radio" aria-checked="${s.file === slot}" data-action="docSlot" data-slot="${esc(s.file)}" ${blocked() || doc.loading ? 'disabled' : ''}>${icon('save')}<span><b>${esc(s.subtitle || slotLabel(s.file))}</b><small>${esc(slotLabel(s.file))}${s.modified ? ' · ' + esc(t('docPrepared')) : ''}</small>${slotMeta(s) ? `<small class="doc-when">${esc(slotMeta(s))}</small>` : ''}</span></button>`).join('')}</div>` : '';   // 2026-12-05 (owner): which save, date and time (2026-12-12: the game's, slotMeta), %
@@ -868,7 +880,7 @@
       const s = (d.stuck || []).find(x=>x.key === doc.stuck), ps = d.problems || [];
       main = docAfter(d) + docResult(d) + (ps.length ? `<div class="doc-list${docFresh()}">${ps.map((p,i)=>docCard(p, d, i, s ? s.ids.includes(p.id) : null)).join('')}</div>` : '') + (d.ok ? docStuck(d) : '');
     }
-    return `${head}<div class="card-body doc-page">${tools}${picker}${err}${main}<p class="doc-trial">${icon('flask')}<span>${esc(t('docTrialNote'))}</span></p></div>`;
+    return `${head}<div class="card-body doc-page">${tools}${picker}${err}${main}<p class="doc-trial">${icon('flask')}<span>${esc(t(xboxOnly() ? 'xoDocTrial' : 'docTrialNote'))}</span></p></div>`;
   }
   // Inspect save (2026-12-10; a user on Discord: "can i inspect whats in them?", the owner: "tell us exactly what the save
   // has"). Its own page, opened from Save Doctor's toolbar and from a save's card in Save Swap. Read only: POST /api/inspect
@@ -886,7 +898,7 @@
   const insOld = () => !MOCK && ins.kind === 'slot' && ins.ver !== insVer('slot', ins.id);   // the demo's reports are its scenes' own
   function inspectOpen(src = '') {
     view = 'inspect'; swap.info = '';
-    if (!aux.swap?.data && !aux.swap?.loading && (MOCK || state?.console)) void loadAux('swap');
+    if (!aux.swap?.data && !aux.swap?.loading && (MOCK || state?.console) && !xboxOnly()) void loadAux('swap');   // the Xbox edition has no Save Swap list
     if (src) { void loadInspect('source', src); return; }
     const s = state?.hasSession ? docSlot() : '';                  // the save Save Doctor looks at (the page's save)
     if (s && !(ins.kind === 'slot' && ins.id === s && !insOld() && (ins.data || ins.loading))) { void loadInspect('slot', s); return; }
@@ -991,7 +1003,7 @@
       const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
       document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } finally { ta.remove(); }
     }
-    toast(t('insCopied'));
+    toast(t(xboxOnly() ? 'xoInsCopied' : 'insCopied'));
   }
   function inspectView() {
     // 2026-12-11 review (page-logic-6): a report of an older state of the page's save is never shown; while that save is
@@ -1000,14 +1012,15 @@
       const id = ins.id; ins = {...INS0, all:ins.all};
       if (state?.hasSession && docSlots().some(s=>s.file === id)) void Promise.resolve().then(()=>{ if (view === 'inspect' && !ins.kind) void loadInspect('slot', id); });
     }
-    const head = `<header class="card-head doc-head ins-head"><div class="eyebrow doc-eyebrow">${icon('search')}<span>${esc(t('insName'))}</span></div><h1 id="screen-title" tabindex="-1">${esc(t('insTitle'))}</h1><p>${esc(t('insIntro'))}</p></header>`;
+    const head = `<header class="card-head doc-head ins-head"><div class="eyebrow doc-eyebrow">${icon('search')}<span>${esc(t('insName'))}</span></div><h1 id="screen-title" tabindex="-1">${esc(t('insTitle'))}</h1><p>${esc(t(xboxOnly() ? 'xoInsIntro' : 'insIntro'))}</p></header>`;
     const d = ins.data, ok = !ins.loading && d?.ok;
     const tools = `<div class="actions toolbar">${button(t('toolBack'),'closeView','ghost back-btn')}${ok ? button(t('insCopy'),'insCopy','ghost') : ''}</div>`;
     const pick = (kind, id, title, sub, extra = '') => `<button type="button" class="doc-slot${ins.kind === kind && ins.id === id ? ' on' : ''}" role="radio" aria-checked="${ins.kind === kind && ins.id === id}" data-action="insPick" data-kind="${kind}" data-id="${esc(id)}" ${ins.loading ? 'disabled' : ''}>${icon(kind === 'slot' ? 'save' : 'folder')}<span><b>${esc(title)}</b><small>${esc(sub)}</small>${extra ? `<small class="doc-when">${esc(extra)}</small>` : ''}</span></button>`;
     const slots = state?.hasSession ? docSlots() : [], src = insSources(), shown = ins.all ? src : src.slice(0, 8);
     const mine = slots.length ? `<h2 class="ins-pick-h">${esc(t('insYours'))}</h2><div class="doc-slots" role="radiogroup" aria-label="${esc(t('insYours'))}">${slots.map(s=>pick('slot', s.file, s.subtitle || slotLabel(s.file), slotLabel(s.file), slotMeta(s))).join('')}</div>` : '';
     const more = src.length > 8 ? button(ins.all ? t('insFewer') : tv('insShowAll',{n:src.length}),'insAll','ghost small-btn') : '';
-    const pc = `<h2 class="ins-pick-h">${esc(t('insOnPc'))}</h2>${src.length ? `<div class="doc-slots" role="radiogroup" aria-label="${esc(t('insOnPc'))}">${shown.map(s=>pick('source', s.id, s.subtitle || slotLabel(s.file), [s.user, slotLabel(s.file)].filter(Boolean).join(' · '), s.progress != null ? pctText(s.progress) : '')).join('')}</div>${more}` : `<p class="muted">${esc(aux.swap?.loading ? t('insReading') : !MOCK && !state?.console ? t('insNoPs5') : t('insNone'))}</p>`}<p class="ins-hint">${icon('info')}<span>${esc(t('insZipHint'))}</span></p>`;
+    // 2026-12-15 the Xbox edition: the open Xbox saves only (the "On this PC" list is Save Swap's PS5 saves)
+    const pc = xboxOnly() ? (slots.length ? '' : `<p class="muted">${esc(t('xoDocNoSave'))}</p>`) : `<h2 class="ins-pick-h">${esc(t('insOnPc'))}</h2>${src.length ? `<div class="doc-slots" role="radiogroup" aria-label="${esc(t('insOnPc'))}">${shown.map(s=>pick('source', s.id, s.subtitle || slotLabel(s.file), [s.user, slotLabel(s.file)].filter(Boolean).join(' · '), s.progress != null ? pctText(s.progress) : '')).join('')}</div>${more}` : `<p class="muted">${esc(aux.swap?.loading ? t('insReading') : !MOCK && !state?.console ? t('insNoPs5') : t('insNone'))}</p>`}<p class="ins-hint">${icon('info')}<span>${esc(t('insZipHint'))}</span></p>`;
     const err = ins.error ? `<div class="banner" role="alert"><span>${esc(copy().errors[ins.error] || ins.error)}</span></div>` : '';
     let main = '';
     if (ins.loading) main = `<div class="ins-wait" role="status">${skeleton(4)}<span class="muted">${esc(t('insReading'))}</span></div>`;
@@ -1712,7 +1725,8 @@
     const sec = (title, lines) => `<section class="about-sec"><h2>${esc(title)}</h2>${lines.filter(Boolean).map(l=>`<p>${l}</p>`).join('')}</section>`;
     const labels = ['via GTA Wiki','via XenoKing','(c) GTABase.com','via six.mics.dev','DKSus17 via Save Garage','via Game8.co'].map(l=>`<span class="pic-label">${esc(l)}</span>`).join('');
     return `<header class="card-head"><h1 id="screen-title" tabindex="-1">${esc(t('aboutTitle'))}</h1><p>${esc(t('aboutIntro'))}</p></header><div class="card-body"><div class="actions toolbar">${button(t('toolBack'),'closeView','ghost back-btn')}</div><div class="about">`
-      + sec(t('aboutEditor'), [esc(tv('aboutVersion',{v:state?.version || '—'})), esc(t('aboutGpl')), esc(GPL_SOURCE ? tv('aboutSource',{where:GPL_SOURCE}) : t('aboutSourceAsk')), esc(t('aboutGarlic'))])
+      + (xboxOnly() ? sec(t('xoAboutTitle'), [esc(t('xoAbout')), esc(t('xoAboutCredit')), '<span class="mono">github.com/jazzbuzz/astraxo-gta6-save-editor · github.com/NotHGM/save-garage</span>', esc(t('xoAboutPs5'))]) : '')   // 2026-12-14: the fork, its credits first
+      + sec(t('aboutEditor'),[esc(tv('aboutVersion',{v:state?.version || '—'})), esc(t('aboutGpl')), esc(GPL_SOURCE ? tv('aboutSource',{where:GPL_SOURCE}) : t('aboutSourceAsk')), esc(t('aboutGarlic'))])
       + sec(t('aboutNeonTitle'), [esc(t('aboutNeon')), '<span class="mono">github.com/NeonTideVI/neon-tide</span>'])
       + sec(t('aboutNamesTitle'), [esc(t('aboutNames')), esc(t('aboutClasses')), esc(t('aboutBuilds'))])
       + sec('Unique cars, Car Studio, clothes and weapon pictures', [esc('The game’s one-off cars (names, preset ids and paint jobs), the tuning parts, every Car Studio picture (cars, rims, and each car with a tuning part), the clothes pictures in Clothing and 33 weapon pictures in the Armory come from GTA VI Explorer by Mic Scripts, used with their permission.'), '<span class="mono">via six.mics.dev (Mic Scripts)</span>'])
@@ -1796,6 +1810,7 @@
     else if (!view && needKey()) c = ['key',t('keyFirst'),t('keyCoach')];
     else if (view === 'accounts') c = ['user','Pick the user account','Open one from your last download, or download again for a new user.'];
     else if (view) c = null;
+    else if (xboxOnly() && !xbox()) c = state.xbox?.ready && !state.xbox?.lastError ?['folder',t('xoStartTitle'),t('xoStartReady')] : ['folder',t('xoCoachT'),t('xoCoachD')];   // 2026-12-14 the Xbox edition's start
     else if (!state.console) c = ['console','Find your PS5','Turn it on (same router as this PC), then press Search.'];
     else if (!state.paired) c = ['console','Pair once with this PS5',`Press Start pairing, then ${PS5} → GarlicTransfer Pairing.`];
     else if (st === 'uploaded' && j.status === 'done') c = ['check','Done — load the save in GTA VI','The PS5 restarts once; then load the top save. For the next user press Edit again.'];
@@ -1857,6 +1872,7 @@
     } catch { /* sound is optional */ }
   }
   function heading(title,desc,step) {
+    if (xboxOnly()) return `<header class="card-head"><div class="eyebrow">${esc(t('step'))} 0${Math.max(1,step)} / 03</div><h1 id="screen-title" tabindex="-1">${esc(title)}</h1><p>${esc(desc)}</p></header>`;   // Saves, Edit save, Write to Xbox
     return `<header class="card-head"><div class="eyebrow">${esc(t('step'))} 0${step+1} / 04</div><h1 id="screen-title" tabindex="-1">${esc(title)}</h1><p>${esc(desc)}</p></header>`;
   }
   // PS5 menu routes as waypoint chips; the arrows stay real text, so screen readers still hear the route.
@@ -1989,13 +2005,17 @@
     const who = u ? `<button type="button" class="pb-user" data-action="openView" data-view="accounts" ${blocked() ? 'disabled' : ''}><span class="acct-avatar" aria-hidden="true">${esc(String(u.name || '?').slice(0,1).toUpperCase())}</span><span class="pb-name">${esc(u.name)}</span></button>` : '';
     return `<header class="phone-bar"><button type="button" class="pb-menu" data-action="phoneMenu" aria-label="Menu" aria-expanded="${menuOpen}">${icon('menu')}</button><div class="pb-brand">${brandMark('pb-logo')}<span class="wordmark" aria-label="AstraXO"><span class="wm-a">Astra</span><span class="wm-xo">XO</span></span></div>${who}</header>${state && !view ? `<div class="pb-steps"><span class="pb-step"><b>0${step + 1}</b>${esc(name)}</span><span class="pb-dots" aria-hidden="true">${dots}</span></div>` : ''}`;
   }
+  const xoSteps = () => [t('xoStepSaves'), t('steps')[2], t('xbWrite')];   // the Xbox edition's steps 1-3 (no Connect)
   function stepsNav(step) {
+    if (xboxOnly()) { const cur = Math.max(1, step), icons = ['folder','edit','upload'];
+      return `<nav class="side-group" aria-label="${esc(t('workflow'))}"><div class="side-title">${esc(t('workflow'))}</div><ol class="steps">${xoSteps().map((name,k)=>{ const i = k + 1; return `<li class="step ${i === cur ? 'active' : i < cur ? 'done' : ''}${canGo(i,step) ? ' go' : ''}" ${i === cur ? 'aria-current="step"' : ''} ${canGo(i,step) ? `data-action="goStep" data-step="${i}" role="button" tabindex="0" title="${esc(i === 3 ? t('xoGoWrite') : GO_TITLE[i])}"` : ''}>${icon(i < cur ? 'check' : icons[k])}<span class="step-name">${esc(name)}</span><span class="step-num">0${k+1}</span></li>`; }).join('')}</ol></nav>`; }
     const icons = ['plug','download','edit','upload'];
     return `<nav class="side-group" aria-label="${esc(t('workflow'))}"><div class="side-title">${esc(t('workflow'))}</div><ol class="steps">${t('steps').map((name,i)=>`<li class="step ${i === step ? 'active' : i < step ? 'done' : ''}${canGo(i,step) ? ' go' : ''}" ${i === step ? 'aria-current="step"' : ''} ${canGo(i,step) ? `data-action="goStep" data-step="${i}" role="button" tabindex="0" title="${esc(GO_TITLE[i])}"` : ''}>${icon(i < step ? 'check' : icons[i])}<span class="step-name">${esc(name)}</span><span class="step-num">0${i+1}</span></li>`).join('')}</ol></nav>`;
   }
   function consoleCard() {
     const c = state?.console;
-    if (!c) return `<div class="side-group"><div class="side-title">${esc(t('device'))}</div><div class="side-card"><span class="muted small">No PS5 selected yet</span></div></div>`;
+    if (xboxOnly()) return xoCard();
+    if (!c) return`<div class="side-group"><div class="side-title">${esc(t('device'))}</div><div class="side-card"><span class="muted small">No PS5 selected yet</span></div></div>`;
     if (xbox()) { const x = state.xbox || {}, off = pending || running();
       return `<div class="side-group"><div class="side-title">${esc(t('device'))}</div><div class="side-card xbox-side"><div class="console-row">${icon('console')}<div><strong>${esc(t('xbTitle'))}</strong><small>${esc(tv('xbSaves',{n:money(x.slots || 0)}))}</small></div></div><span class="chip"><em class="trial-chip">${esc(t('trialTag'))}</em></span>${button(t('xbReread'),'xbox_open','small-btn ghost',off,'id="xbox-reread"')}${x.canRestore ? button(t('xbRestore'),'restore','small-btn ghost',off,'id="xbox-restore-side"') : ''}${button('Change PS5','changeConsole','small-btn ghost',off)}</div></div>`; }
     return `<div class="side-group"><div class="side-title">${esc(t('device'))}</div><div class="side-card"><div class="console-row">${icon('console')}<div><strong>${esc(c.name)}</strong><small class="mono">${esc(c.host)}</small></div></div><span class="chip ${state.paired ? 'ok' : ''}"><span class="dot"></span>${esc(state.paired ? t('paired') : t('unpaired'))}</span>${button('Change PS5','changeConsole','small-btn ghost',pending || running())}</div></div>`;
@@ -2026,7 +2046,7 @@
   // 0.6.3, the owner: "if someone want to switch account its not visible for him at all ... and better fonts!" A bar on top
   // of every step page: whose PSN account is open (or that none is), and one big Switch account / Choose account button.
   function acctBar() {
-    if (PHONE || view || exited || !state?.console || !state.paired || xbox()) return '';
+    if (PHONE || view || exited || !state?.console || !state.paired || xbox() || xboxOnly()) return '';
     const u = state.user, cur = (state.accounts || []).find(accOpen), off = pending || running() || offline;
     const saved = cur?.saved || accVer(cur) ? ` <i>· ${esc(accSaved(cur, true))}</i>` : '';
     const who = u ? `<span class="ab-avatar" aria-hidden="true">${esc(String(u.name || '?').slice(0,1).toUpperCase())}</span><span class="ab-text"><small>${esc(tv('abPsn',{ps5:state.console.name || 'PS5'}))}</small><b>${esc(u.name)}${saved}</b></span>`
@@ -2050,7 +2070,8 @@
     return `<header class="card-head"><div class="eyebrow">${esc(t('step'))} 02 / 04 · User account</div><h1 id="screen-title" tabindex="-1">Switch account</h1><p>Pick whose GTA VI save to edit on ${esc(ps5)}.</p></header><div class="card-body"><div class="actions toolbar">${button('← Back','closeView','ghost back-btn')}</div>${prepared}${fresh}${list}${tools}</div>`;   // 2026-12-05, the owner: the new-user download box comes first
   }
   function preparedNote() {
-    return editAgain && state.readyToUpload ? `<div class="banner info prepared-note" role="status"><span><strong>Changes for ${esc(state.user?.name || 'this account')} are prepared.</strong>Change amounts and press Prepare changes again, or upload what is prepared.</span>${button('Go to upload →','toUpload','small-btn',blocked())}</div>` : '';
+    if (xboxOnly()) return editAgain && state.readyToUpload ? `<div class="banner info prepared-note" role="status"><span>${esc(t('xoPrepared'))}</span>${button(t('xoGoWrite') + ' →','toUpload','small-btn',blocked())}</div>` : '';   // 2026-12-15: Write to Xbox, not upload
+    return editAgain && state.readyToUpload ?`<div class="banner info prepared-note" role="status"><span><strong>Changes for ${esc(state.user?.name || 'this account')} are prepared.</strong>Change amounts and press Prepare changes again, or upload what is prepared.</span>${button('Go to upload →','toUpload','small-btn',blocked())}</div>` : '';
   }
   // 0.6.4, the owner: "many texts and not very clear here? when someone is swapping ... he will get confused". The swap
   // sentence above the list is gone: each save's card says what replaces it and where to open it in the game, in short.
@@ -2072,7 +2093,7 @@
     const other = latest((state?.slots || []).filter(x=>!x.locked && !isAutosave(x)));
     const L = other ? saveLabel(other.file) : null;
     const name = other ? (L.name || other.subtitle || slotLabel(other.file)) : '';
-    return `<div class="banner warn autosave-warn" role="alert">${icon('alert')}<span><strong>${esc(t('autoWarnTitle'))}</strong> ${esc(t('autoWarnBody'))}</span>${other ? `<button class="btn" data-action="pickSlot" data-value="${esc(other.file)}">${esc(tv('autoWarnSwitch',{name}))}</button>` : `<em class="muted small">${esc(t('autoWarnNone'))}</em>`}</div>`;
+    return `<div class="banner warn autosave-warn" role="alert">${icon('alert')}<span><strong>${esc(t('autoWarnTitle'))}</strong> ${esc(t('autoWarnBody'))}</span>${other ? `<button class="btn" data-action="pickSlot" data-value="${esc(other.file)}">${esc(tv('autoWarnSwitch',{name}))}</button>` : `<em class="muted small">${esc(t(xbox() ? 'xoAutoNone' : 'autoWarnNone'))}</em>`}</div>`;
   }
   // 2026-12-12 (a known cause of "my edit is gone"): PS Plus auto-sync can put an older copy of the save back. One line
   // under the list of saves that go up, and under the list on Upload complete
@@ -2153,6 +2174,8 @@
     document.getElementById('screen-title')?.focus({preventScroll:true});
   }
   function progressHead(step) {
+    if (xboxOnly()) { const names = xoSteps(), cur = Math.max(1, step);   // the Xbox edition: 3 steps, no online chip (nothing goes online)
+      return `<section class="stepper"><div class="stepper-top" aria-hidden="true"><div><div class="stepper-eyebrow">${esc(t('step'))} ${cur} / 3</div><div class="stepper-name">${esc(names[cur - 1])}</div></div></div><div class="segments" aria-hidden="true">${names.map((n,k)=>`<span class="seg ${k + 1 < cur ? 'done' : k + 1 === cur ? 'active' : ''}"></span>`).join('')}</div>${coach()}</section>`; }
     const names = t('steps'), ok = state?.network?.ok === true;
     return `<section class="stepper"><div class="stepper-top" aria-hidden="true"><div><div class="stepper-eyebrow">${esc(t('step'))} ${step+1} / 4</div><div class="stepper-name">${esc(names[step])}</div></div><span class="chip ${ok ? 'ok' : ''}"><span class="dot"></span>${ok ? 'Online' : 'Offline'}</span></div><div class="segments" aria-hidden="true">${names.map((n,i)=>`<span class="seg ${i < step ? 'done' : i === step ? 'active' : ''}"></span>`).join('')}</div>${coach()}</section>`;
   }
@@ -2167,6 +2190,65 @@
     const x = state?.xbox || {};
     if (PHONE || x.available === false) return '';
     return `<div class="instruction xbox-card" id="xbox-card"><strong>${icon('console')}${esc(t('xbTitle'))} <em class="trial-chip">${esc(t('trialTag'))}</em></strong><span>${esc(t(x.dataFound === false ? 'xbNotFound' : 'xbDesc'))}</span><div class="actions">${button(t('xbOpen'),'xbox_open','ghost',pending || offline || running(),'id="xbox-open"')}</div></div>`;
+  }
+  // 2026-12-14 the Xbox edition. Its start screen: the two folders the editor needs (VODKA's saves, the game's files), each
+  // found or not, with Choose / Change (the system's folder dialog: POST /api/xbox_paths {pick}), and Search again. The engine
+  // reads the saves by itself as soon as both are there (at start too), so this shows only when something is missing or the
+  // reading failed. The folders' last two names come from POST /api/xbox_paths {look:true} (xoLook), never from the state.
+  const xoWhere = () => xoUi.where || {};
+  const XO_FROM = {env:'xoFromEnv',chosen:'xoFromChosen',vodka:'xoFromVodka',default:'xoFromDefault'};
+  // review 2026-12-15: a game build the helper refused is "not supported" (not found is something else); a chosen folder that
+  // is gone says so (VODKA's settings are used then); a chosen one can be taken back (Use VODKA's settings)
+  function xoRow(what, ok, path, from, off, side = false) {
+    const x = state?.xbox || {}, bad = what === 'game' && ok && x.gameOk === false, gone = what === 'game' ? x.gameGone : x.dataGone;
+    const label = t(what === 'game' ? 'xoGameLabel' : 'xoSavesLabel'), pick = t(what === 'game' ? 'xoPickGame' : 'xoPickSaves');
+    const line = bad ? t('xoGameVersion') : ok ? (path || '') : t('xoNotFound'), src = ok && XO_FROM[from] ? t(XO_FROM[from]) : '';
+    const btn = ok && !bad ? button(t('xoChange'),'xoPick','link-btn xo-change',off,`data-what="${what}" aria-label="${esc(`${t('xoChange')}: ${label}`)}"`) : button(pick,'xoPick',side ? 'small-btn ghost' : 'small-btn primary',off,`data-what="${what}"`);
+    const forget = !side && from === 'chosen' ? button(t('xoForget'),'xoForget','link-btn xo-forget',off,`data-what="${what}"`) : '';
+    return `<div class="xo-row ${ok && !bad ? 'ok' : 'missing'}" id="xo-${side ? 'side-' : ''}${what}">${icon(ok && !bad ? 'check' : 'alert')}<span class="xo-text"><strong>${esc(label)}</strong>${line ? `<small class="${bad ? '' : 'mono'}">${esc(line)}</small>` : ''}${src ? `<small>${esc(src)}</small>` : ''}${gone && !side ? `<small class="xo-gone">${esc(t('xoChosenGone'))}</small>` : ''}${forget}</span>${btn}</div>`;
+  }
+  // why Read from Xbox refused last time, for the folders in use now (state.xbox.lastError; the engine keeps it)
+  const xoLastError = () => { const e = state?.xbox?.lastError; return e?.code ? copy().errors[e.code] || e.detail || e.code : ''; };
+  function xoStartView() {
+    const x = state?.xbox || {}, w = xoWhere(), off = pending || offline || running(), savesOk = !!x.savesFound, gameOk = !!x.gameFound;
+    const last = xoLastError(), ready = savesOk && gameOk && x.gameOk !== false && !last;
+    const why = x.available === false ? t('xoWindows') : x.dataFound && !savesOk ? t('xoNoSaves') : !savesOk ? t('xoSavesHint') : !gameOk ? t('xoGameHint') : x.gameOk === false ? t('xoGameVersionHint') : last ? t('xoLastHint') : t('xoReadyDesc');
+    return heading(t('xoStartTitle'),t(ready ? 'xoStartReady' : last && savesOk && gameOk ? 'xoStartBlocked' : 'xoStartMissing'),1)+`<div class="card-body"><div class="xo-paths">${xoRow('saves',savesOk,w.dataPath,x.dataFrom,off)}${xoRow('game',gameOk,w.gamePath,x.gameFrom,off)}</div>${xoUi.error ? `<p class="inline-error" id="xo-error" role="alert">${esc(xoUi.error)}</p>` : ''}${last ? `<div class="banner warn" id="xo-last" role="alert">${icon('alert')}<span>${esc(last)}</span></div>` : ''}<p class="muted small xo-why">${esc(why)}</p><div class="actions">${button(t('xoSearch'),'xoSearch','ghost',off,'id="xo-search"')}${ready ? button(t('xbOpen'),'xbox_open','primary',off,'id="xbox-open"') : ''}</div></div>`;
+  }
+  // the left column's Xbox card: the saves open (Read again, Put back my original) and the two folders with Change
+  function xoCard() {
+    const x = state?.xbox || {}, w = xoWhere(), off = pending || running() || offline, on = xbox() && state.hasSession;
+    const sub = on ? tv('xbSaves',{n:money(x.slots || 0)}) : t('xoNoSession');
+    return `<div class="side-group"><div class="side-title">${esc(t('device'))}</div><div class="side-card xbox-side" id="xo-card"><div class="console-row">${icon('console')}<div><strong>${esc(t('xbTitle'))}</strong><small>${esc(sub)}</small></div></div><span class="chip"><em class="trial-chip">${esc(t('trialTag'))}</em></span><div class="xo-side-paths">${xoRow('saves',!!x.savesFound,w.dataPath,x.dataFrom,off,true)}${xoRow('game',!!x.gameFound,w.gamePath,x.gameFrom,off,true)}</div>${on || x.ready ? button(t('xbReread'),'xbox_open','small-btn ghost',off,'id="xbox-reread"') : ''}${on && x.canRestore ? button(t('xbRestore'),'restore','small-btn ghost',off,'id="xbox-restore-side"') : ''}</div></div>`;
+  }
+  // POST /api/xbox_paths: {pick:'saves'|'game'} (the folder dialog), {} (Search again), {look:true} (the folders' names only)
+  async function xoPaths(body) {
+    if (pending || offline || exited || quitting || running()) return;
+    if ((body.pick || body.forget) && xbox()) {   // a new folder reads the saves again: what is not written yet is dropped (as Read from Xbox again)
+      if (state?.xbox?.written && !window.confirm(t('xbRereadAsk'))) return;
+      if ((state?.readyToUpload || changeCount() > 0) && !window.confirm(t('xbDropAsk'))) return;
+    }
+    if (MOCK) { mockAction('xbox_paths', body); return; }
+    pending = true; xoUi.error = ''; mutation++; render();
+    if (body.pick) toast(t('xoPickOpen'));
+    try {
+      const r = await request('xbox_paths', body);
+      if (r?.where) xoUi.where = r.where;
+      if (r?.envWins?.length) toast(t('xoEnvWins'));   // kept, but GSE_XBOX_DATA / GSE_XBOX_GAME names the folder in use
+      if (view === 'health' && r && !r.cancelled) void Promise.resolve().then(()=>loadAux('health'));
+      await readState();
+    } catch (error) {
+      const text = copy().errors[error.code] || error.detail || error.code || t('networkBad');
+      if (xbox() || view) toast(text, 'error'); else xoUi.error = text;
+    } finally { pending = false; render(); }
+  }
+  async function xoLook(next) {   // the folders' names when what the engine found changes (never in the demo)
+    const x = next?.xbox || {}, sig = JSON.stringify([x.dataFound, x.gameFound, x.savesFound, x.dataFrom, x.gameFrom]);
+    if (MOCK || !next?.xboxOnly || xoUi.loading || sig === xoUi.sig) return;
+    xoUi.sig = sig; xoUi.loading = true;
+    try { const r = await request('xbox_paths',{look:true}); if (r?.where) { xoUi.where = r.where; render(); } }
+    catch { /* the rows say found / not found without the names; asked again when that changes */ }
+    finally { xoUi.loading = false; }
   }
   // Write to Xbox: what goes, that VODKA must be closed, that each save folder is copied first (no PS5 steps)
   function xboxWriteView() {
@@ -5678,7 +5760,7 @@
   }
   function editView() {
     const slots = newestFirst(state.slots || []), slot = currentSlot(), newest = latest(slots.filter(s=>!s.locked && !autoHidden(s))) || {};   // review 2026-12-12: of the saves listed (a newer hidden Autosave took Latest off all)
-    if (!slot) return heading(t('moneyTitle'),t('noSlots'),2)+`<div class="card-body">${xbox() ? button(t('xbReread'),'xbox_open','primary',blocked()) : button(t('redownload'),'download','primary',blocked() || needKey())}</div>`;
+    if (!slot) return heading(t('moneyTitle'),t(xbox() ? 'xoNoSlots' : 'noSlots'),2)+`<div class="card-body">${xbox() ? button(t('xbReread'),'xbox_open','primary',blocked()) : button(t('redownload'),'download','primary',blocked() || needKey())}</div>`;
     const common = slot.items.filter(i=>i.kind !== 'other' && !HIDDEN_KINDS.has(i.kind)), advanced = slot.items.filter(i=>i.kind === 'other'), accs = state.accounts || [];
     // every account on the PS5 at the last download: pick one, then any of its saves; no-save accounts are shown, not pickable
     const accountDd = accs.length > 1 ? dropdown('account',`PSN accounts on ${state.console?.name || 'the PS5'}`,accs.map((a,i)=>a.noSave ? {value:'none:'+a.owner,title:a.name,sub:(a.new ? 'New account' : 'On this PS5')+' · no GTA VI save yet',badge:'No save',badgeClass:'warn',disabled:true} : {value:String(a.entryId),title:a.name,sub:(a.saved || accVer(a) ? accSaved(a) : '')+(a.downloaded === false ? ' · click to download' : ''),badge:a.new ? 'New account' : i === 0 ? 'Last played' : ''}),String(accs.find(accOpen)?.entryId ?? ''),'pickAccount',blocked())+`<p class="muted small account-note">${accs.length} ${accs.length === 1 ? 'account' : 'accounts'} on the PS5 at your last download. Added or removed one? ${button('Download again','download','link-btn',blocked() || needKey())} to refresh the list.</p>` : '';
@@ -5712,7 +5794,7 @@
     const pane = !cats.length ? (U.none ? carsCard(slot) : '') : cats.map(paneOf).join('');
     const catsBox = `<section class="cats" id="ed-cats" tabindex="-1"><div class="cats-head"><div><h2>${icon('bolt')}Edit your save</h2><div id="cats-line">${catsLine(U.picked)}</div></div>${button(t('maxAll'),'maxEverything','max-all',blocked())}</div>${catBar(cats, U.picked, partsOf)}</section>${catRail(cats)}${pane}`;
     const lib = slot.file === LIB;
-    return (lib ? libHead(slot) : heading(t('editTitle'),t('editDesc'),2))+`<div class="card-body">${lib ? '' : preparedNote()}${!lib && upOld() ? ssNoSave('edit') : ''}${testOn() && pol()?.testMode?.available === true ? `<div class="banner info test-banner" role="status">${icon('flask')}<span><strong>${esc(t('testModeTitle'))}</strong>${esc(t('testModeOn'))}</span></div>` : ''}${lib ? '' : `<div class="pickers">${accountDd}${saveDd}${tzLine()}</div>${picksWarn()}${autoWarn(slot)}${saveTools(slot)}${swapCard(slot)}`}${catsBox}${lib ? '' : exportNote()}${advanced.length ? `<details class="advanced" id="advanced"><summary>${esc(t('advanced'))}</summary><p class="muted small">${esc(t('advancedNote'))}</p>${advanced.map(i=>moneyRow(i,n++)).join('')}</details>` : ''}<div class="action-bar"><p class="inline-error" id="amount-error" role="alert">${barWrong() ? esc(t('invalidAmount')) : ''}</p>${catBlock() ? `<p class="inline-error" id="cat-error" role="alert">${esc(catBlock())}</p>` : ''}<div class="bar-why" id="bar-why" role="status">${barWhy()}</div>${lib ? '' : picksWarnLine()}<details class="review" id="review"><summary><span id="review-sum">${esc(changeCount() ? 'Review: ' + countText(changeCount()) : 'Review changes')}</span></summary><ul class="review-list" id="review-list">${reviewItems() || '<li class="muted">Nothing changed yet.</li>'}</ul></details><span class="change-count" id="change-count">${esc(countText(changeCount()))}</span><span class="bar-actions">${button('Undo all','resetAll','ghost small-btn',blocked() || !(changeCount() || anyWrong()))}${lib ? button('Save as new copy','patchNew','ghost small-btn',blocked() || !canPatch()) : ''}${button(lib ? 'Save (overwrite)' : t('generate')+' →','patch','primary',blocked() || !canPatch())}</span></div></div>`;
+    return (lib ? libHead(slot) : heading(t('editTitle'),t('editDesc'),2))+`<div class="card-body">${lib ? '' : preparedNote()}${!lib && upOld() ? ssNoSave('edit') : ''}${testOn() && pol()?.testMode?.available === true ? `<div class="banner info test-banner" role="status">${icon('flask')}<span><strong>${esc(t('testModeTitle'))}</strong>${esc(t('testModeOn'))}</span></div>` : ''}${lib ? '' : `<div class="pickers">${accountDd}${saveDd}${xbox() ? '' : tzLine()}</div>${picksWarn()}${autoWarn(slot)}${saveTools(slot)}${xboxOnly() ? '' : swapCard(slot)}`}${catsBox}${lib ? '' : exportNote()}${advanced.length ? `<details class="advanced" id="advanced"><summary>${esc(t('advanced'))}</summary><p class="muted small">${esc(t('advancedNote'))}</p>${advanced.map(i=>moneyRow(i,n++)).join('')}</details>` : ''}<div class="action-bar"><p class="inline-error" id="amount-error" role="alert">${barWrong() ? esc(t('invalidAmount')) : ''}</p>${catBlock() ? `<p class="inline-error" id="cat-error" role="alert">${esc(catBlock())}</p>` : ''}<div class="bar-why" id="bar-why" role="status">${barWhy()}</div>${lib ? '' : picksWarnLine()}<details class="review" id="review"><summary><span id="review-sum">${esc(changeCount() ? 'Review: ' + countText(changeCount()) : 'Review changes')}</span></summary><ul class="review-list" id="review-list">${reviewItems() || '<li class="muted">Nothing changed yet.</li>'}</ul></details><span class="change-count" id="change-count">${esc(countText(changeCount()))}</span><span class="bar-actions">${button('Undo all','resetAll','ghost small-btn',blocked() || !(changeCount() || anyWrong()))}${lib ? button('Save as new copy','patchNew','ghost small-btn',blocked() || !canPatch()) : ''}${button(lib ? 'Save (overwrite)' : t('generate')+' →','patch','primary',blocked() || !canPatch())}</span></div></div>`;
   }
   function savesLine() {
     const l = limits();
@@ -5895,6 +5977,8 @@
   }
   function recovery(error) {
     const code = error.code;
+    // 2026-12-14 the Xbox edition: a folder that is missing or refused goes back to the start screen (Choose / Search again)
+    if (xboxOnly() && ['xbox_not_found','xbox_no_game','xbox_no_saves','xbox_game_version','xbox_bad_saves','xbox_bad_game','no_story_slot','xbox_mode','no_console'].includes(code)) return ['dismiss','toolBack'];
     if (xbox() || /^xbox_/.test(state?.job?.kind || '')) {      // Xbox (VODKA): read again, back to the editor, or retry
       if (['xbox_stale','save_download_old','no_session','save_layout_changed','save_verify_failed'].includes(code)) return ['xbox_open','xbReread'];
       if (['xbox_mode','no_change','nothing_to_upload','save_unreadable'].includes(code)) return ['dismiss','returnEdit'];
@@ -5946,7 +6030,7 @@
     // 1.0.3 Restore my saves: a download that found no GTA VI save, or no story save it could read (every save broken; not
     // a folder's saves: swap_folder), and a Download of the guide that failed (restoreFail) offer the guide
     const rsJob = !localError && state?.job?.id != null && state.job.id === restoreFail && error === state.job.error;
-    const rs = error.code === 'no_gta_save' || (error.code === 'no_story_slot' && state?.job?.kind !== 'swap_folder') || (restoreFail != null && (error === restoreFail || rsJob));
+    const rs = !xboxOnly() && (error.code === 'no_gta_save' || (error.code === 'no_story_slot' && state?.job?.kind !== 'swap_folder') || (restoreFail != null && (error === restoreFail || rsJob)));   // 2026-12-14: not in the Xbox edition (PS5 downloads)
     return heading(changed ? t('uploadChangedTitle') : t('errorTitle'),noSave ? t('uploadChangedNoSave') : errorText(error),stepOf(state))+`<div class="card-body"><div class="status-orb error-title" aria-hidden="true">!</div>${detail && !MOCK ? `<p class="error-detail">${esc(detail)}</p>` : ''}<div class="actions">${changed && !noSave ? button(t('restore'),'restore','ghost',blocked()) : ''}${rs ? button(t('restoreBtn'),'restoreOpen','ghost') : ''}${button(t(label) || label,'recover','primary',pending || offline || running() || keyWait || (action === 'upload' && subnetMismatch()),`data-recovery="${esc(action)}"`)}</div>${logs()}</div>`;
   }
   function powerView() {
@@ -5960,7 +6044,7 @@
     return `<label class="screen-reader" for="language">${esc(t('language'))}</label><select class="lang" id="language">${Object.entries(window.UI_LANGUAGES).map(([id,meta])=>`<option value="${id}" lang="${meta.locale}" ${id === lang ? 'selected' : ''}>${esc(meta.name)}</option>`).join('')}</select>`;
   }
   function topControls() {
-    return `<div class="top-actions">${languageControl()}${button(t(hideIp ? 'ipShow' : 'ipHide'),'ipToggle','small-btn ghost ip-toggle',false,`aria-pressed="${hideIp}" title="${esc(t('ipTitle'))}"`)}${state?.host === 'astraxo' ? '' : button(t('quit'),'quit','small-btn danger',pending || quitting || exited)}</div>`;
+    return `<div class="top-actions">${languageControl()}${xboxOnly() ? '' : button(t(hideIp ? 'ipShow' : 'ipHide'),'ipToggle','small-btn ghost ip-toggle',false,`aria-pressed="${hideIp}" title="${esc(t('ipTitle'))}"`)}${state?.host === 'astraxo' ? '' : button(t('quit'),'quit','small-btn danger',pending || quitting || exited)}</div>`;
   }
   async function quit() {
     if (pending || quitting || exited || !window.confirm(t('quitConfirm'))) return;
@@ -6118,6 +6202,7 @@
     else if (view === 'restore' && !running()) body = restoreView();   // 1.0.3 Restore my saves (Add a folder shows its progress, then this again)
     else if (view === 'accounts' && !running()) body = accountsView();   // a refresh shows its progress, then the list again
     else if (running()) body = runningView();
+    else if (xboxOnly() && !xbox()) body = xoStartView();   // 2026-12-14 the Xbox edition: find the saves (no PS5 screens)
     else if (pickConsole) body = connectView();   // switching to another PS5
     else if (state.job?.stage === 'uploaded' && state.job.status === 'done') body = completeView();
     else if (!state.console) body = connectView();
@@ -6129,8 +6214,12 @@
     let entering = Date.now() - enterAt;
     if (entering < 0) { enterAt = 0; entering = Infinity; }   // the clock was set back: the entrance counts as played
     const enter = entering < 700 ? `data-enter style="--enter:-${(entering / 1000).toFixed(2)}s" ` : '';
+    // 2026-12-14 the Xbox edition's left column: a plain title (no Astra XO name or logo), Save Doctor, the steps, Tools and
+    // the Xbox card; no Discord, members, Community saves, Share with Friends, PSN account or GarlicSaves cards
+    const xo = xboxOnly(), sideCards = xo ? `${doctorCard()}${stepsNav(step)}${toolsNav()}${consoleCard()}` : `${membersCard()}${doctorCard()}${commCard()}${frCard()}${stepsNav(step)}${accountCard()}${toolsNav()}${consoleCard()}${garlicCard()}`;
+    const brand = xo ? `<div class="brand xo-brand"><div><div class="brand-title xo-title">GTA VI Save Editor</div><div class="brand-sub"><span class="xo-tag">Xbox</span></div></div></div>` : `<div class="brand">${brandMark('brand-logo')}<div><div class="brand-title"><span class="wordmark" aria-label="AstraXO"><span class="wm-a">Astra</span><span class="wm-xo">XO</span></span></div><div class="brand-sub">GTA VI Save Editor</div></div></div>${discordCard()}`;
     if (PART === 'side') {   // the left column only; the main page shows every window, toast and page
-      paint(`<div class="app-shell part-side-shell" style="--t:-${((Date.now() % 12000) / 1000).toFixed(2)}s"><div id="page-content" class="layout">${power ? '' : `<aside class="sidebar">${membersCard()}${doctorCard()}${commCard()}${frCard()}${stepsNav(step)}${accountCard()}${toolsNav()}${consoleCard()}${garlicCard()}<div class="side-foot">${topControls()}<span class="edition">${esc(t('version'))} <span class="mono">${esc(state?.version || '—')}</span></span></div></aside>`}</div></div>`);
+      paint(`<div class="app-shell part-side-shell" style="--t:-${((Date.now() % 12000) / 1000).toFixed(2)}s"><div id="page-content" class="layout">${power ? '' : `<aside class="sidebar">${sideCards}<div class="side-foot">${topControls()}<span class="edition">${esc(t('version'))} <span class="mono">${esc(state?.version || '—')}</span></span></div></aside>`}</div></div>`);
       return;
     }
     if (PARTS && PART === 'main') PARTS.postMessage({draw: 1});
@@ -6141,11 +6230,11 @@
     const shcDlg = !power && window.ShareCodes?.opened?.() ? window.ShareCodes.dialog(shareHost()) : '';
     const noNet = networkBanner && /class="(action-bar|mission-steps)/.test(body) ? ' no-net' : '';   // only Edit and Upload step back (styles.css)
     const keyBox = keyShown ? '' : keyCard(), needsKey = /^<section class="key-card (?!ready)/.test(keyBox) ? ' needs-key' : '';
-    paint(`<div class="app-shell" style="--t:-${((Date.now() % 12000) / 1000).toFixed(2)}s"><div id="page-content" class="layout${PART === 'main' ? ' no-rail' : ''}" ${power || window.PopCard?.by() || shcDlg || window.CarEditor?.isOpen() ? 'inert' : ''}>${PART === 'main' ? '' : `<aside class="sidebar">${PART === 'side' ? '' : `<div class="brand">${brandMark('brand-logo')}<div><div class="brand-title"><span class="wordmark" aria-label="AstraXO"><span class="wm-a">Astra</span><span class="wm-xo">XO</span></span></div><div class="brand-sub">GTA VI Save Editor</div></div></div>${discordCard()}`}${membersCard()}${doctorCard()}${commCard()}${frCard()}${stepsNav(step)}${accountCard()}${toolsNav()}${consoleCard()}${garlicCard()}<div class="side-foot">${power ? '' : topControls()}<span class="edition">${esc(t('version'))} <span class="mono">${esc(state?.version || '—')}</span></span></div></aside>`}${PHONE ? `<div class="phone-scrim" data-action="phoneMenu" aria-hidden="true"></div>` : ''}${PHONE ? fsSheet() : ''}<div class="content${noNet}${needsKey}">${PHONE && !power ? phoneBar(step) : ''}${power ? '' : mockPanel(false)}${power ? '' : newsBar()}${power ? '' : acctBar()}${progressHead(step)}${quitError ? `<div class="banner" role="alert">${esc(t(quitError))}</div>` : ''}${networkBanner}${keyBox}${view && view !== 'accounts' && running() && !(view === 'friends' && frLive()) ? `<div class="banner info" role="status"><span>A task is still running.</span>${button('Back to task','closeView','small-btn')}</div>` : ''}${subnetWarning(step)}<main class="main-card" ${enter}aria-labelledby="screen-title" aria-busy="${pending}">${body}</main><footer class="footer"><p class="foot-main">${esc(t('footer'))}</p></footer></div></div>${power ? powerView() + mockPanel(true) : ''}${power ? '' : whatsNewView() + discordWelcome() + membersView() + swapInfoView()}${power ? '' : membersPop()}<div class="toasts" id="toasts" aria-live="polite">${toastsHtml()}</div><div class="screen-reader" role="status" aria-live="polite">${esc(exited || offline ? t(exited ? 'quitDone' : 'offline') : state ? copy().stages[state.job?.stage] || t('steps')[step] : t('loading'))}</div></div><div id="win-root" ${power || shcDlg ? 'inert' : ''}>${studioView()}${rpView()}${scPickView()}${gpAddView()}</div><div id="pop-root" ${power || shcDlg ? 'inert' : ''}>${window.PopCard ? window.PopCard.html(outfitsHost()) : ''}</div><div id="shc-root">${shcDlg}</div>`);
+    paint(`<div class="app-shell" style="--t:-${((Date.now() % 12000) / 1000).toFixed(2)}s"><div id="page-content" class="layout${PART === 'main' ? ' no-rail' : ''}" ${power || window.PopCard?.by() || shcDlg || window.CarEditor?.isOpen() ? 'inert' : ''}>${PART === 'main' ? '' : `<aside class="sidebar">${PART === 'side' ? '' : brand}${sideCards}<div class="side-foot">${power ? '' : topControls()}<span class="edition">${esc(t('version'))} <span class="mono">${esc(state?.version || '—')}</span></span></div></aside>`}${PHONE ? `<div class="phone-scrim" data-action="phoneMenu" aria-hidden="true"></div>` : ''}${PHONE ? fsSheet() : ''}<div class="content${noNet}${needsKey}">${PHONE && !power ? phoneBar(step) : ''}${power ? '' : mockPanel(false)}${power || xo ? '' : newsBar()}${power ? '' : acctBar()}${progressHead(step)}${quitError ? `<div class="banner" role="alert">${esc(t(quitError))}</div>` : ''}${networkBanner}${keyBox}${view && view !== 'accounts' && running() && !(view === 'friends' && frLive()) ? `<div class="banner info" role="status"><span>A task is still running.</span>${button('Back to task','closeView','small-btn')}</div>` : ''}${xo ? '' : subnetWarning(step)}<main class="main-card" ${enter}aria-labelledby="screen-title" aria-busy="${pending}">${body}</main><footer class="footer"><p class="foot-main">${esc(t(xo ? 'xoFooter' : 'footer'))}</p></footer></div></div>${power ? powerView() + mockPanel(true) : ''}${power || xo ? '' : whatsNewView() + discordWelcome() + membersView() + swapInfoView()}${power || xo ? '' : membersPop()}<div class="toasts" id="toasts" aria-live="polite">${toastsHtml()}</div><div class="screen-reader" role="status" aria-live="polite">${esc(exited || offline ? t(exited ? 'quitDone' : 'offline') : state ? (xo && state.job?.stage === 'ready_to_upload' ? t('xoReadyStage') : copy().stages[state.job?.stage]) || (xo ? xoSteps()[Math.max(1, step) - 1] : t('steps')[step]) : t('loading'))}</div></div><div id="win-root" ${power || shcDlg ? 'inert' : ''}>${studioView()}${rpView()}${scPickView()}${gpAddView()}</div><div id="pop-root" ${power || shcDlg ? 'inert' : ''}>${window.PopCard ? window.PopCard.html(outfitsHost()) : ''}</div><div id="shc-root">${shcDlg}</div>`);
     document.documentElement.lang = window.UI_LANGUAGES[lang].locale;
     document.documentElement.classList?.toggle('menu-open', PHONE && menuOpen && !power);
     const live = running() && pctTarget !== null ? `${Math.round(pctTarget)}% · ` : running() ? '… ' : state?.job?.stage === 'uploaded' && state.job.status === 'done' ? '✓ ' : '';
-    document.title = `${live}AstraXO · GTA VI Save Editor · ${t('subtitle')}`;
+    document.title = xboxOnly() ? `${live}GTA VI Save Editor · Xbox` : `${live}AstraXO · GTA VI Save Editor · ${t('subtitle')}`;   // 2026-12-14: no Astra XO name in the Xbox edition
     for (const id of open) { const el = document.getElementById(id); if (el) el.open = true; }
     { const lb = root.querySelector('.logs pre'), sb = root.querySelector('.sidebar'), rl = reviewTop && root.querySelector('#review-list');
       if (lb) lb.scrollTop = logAtEnd ? lb.scrollHeight : logTop;
@@ -6246,6 +6335,7 @@
     }
     if (state?.user?.id !== next.user?.id) { cm.sure = ''; cm.slot = ''; if (cm.bk.items && !cm.bk.loading && !MOCK) { cm.bk = {...cm.bk,slot:''}; if (view === 'community' && cm.tab === 'back') void Promise.resolve().then(bkLoad); } }   // 0.8.8: whose backups are "mine" is asked again
     state = next;
+    if (next.xboxOnly === true) void xoLook(next);   // 2026-12-14 the Xbox edition: the folders' names, when what was found changes
     if (restoreInto) selected = '';   // syncDraft (render) picks the newest normal save of the new state, as on a first download
     membersNews(next);
     if (doc.wait && next.job && next.job.id > doc.jobBefore && next.job.status !== 'running') {   // Save Doctor's fix ended: done, scan again (before / after)
@@ -6342,7 +6432,7 @@
   // All real transport is centralized. Mock returns before reaching fetch.
   async function request(action, body = {}) {
     if (MOCK) throw new Error('Demo must never enter real transport');
-    const response = await fetch(`/api/${action}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(action === 'pick_folder' ? 900000 : /^(comm_(share|photo|list|card|like|report|delete|moderate)|friend_(send|delete))$/.test(action) ? 180000 : 15000)});
+    const response = await fetch(`/api/${action}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(action === 'pick_folder' || (action === 'xbox_paths' && body.pick) ? 900000 : action === 'xbox_paths' ? 60000 :/^(comm_(share|photo|list|card|like|report|delete|moderate)|friend_(send|delete))$/.test(action) ? 180000 : 15000)});
     let result;
     try { result = action === 'quit' && response.ok ? {} : await response.json(); } catch { throw {code:'request_failed',detail:`HTTP ${response.status}`}; }
     if (!response.ok) throw {code:result.error || 'request_failed',detail:result.detail || ''};
@@ -6459,6 +6549,9 @@
     if (action === 'preloadUse') { preloadUi.del = ''; void usePreload(el.dataset.id); return; }
     if (action === 'preloadDel') { const id = el.dataset.id; if (preloadUi.del !== id) { preloadUi.del = id; render(); return; } const p = preloads.find(x=>x.id === id); preloads = preloads.filter(x=>x.id !== id); keepPreloads(); preloadUi.del = ''; if (pack.tier === 'pre:' + id) pack.tier = ''; render(); toast(`Preload “${p?.name || ''}” deleted`); return; }
     if (CX?.click(action, el) || CH?.click(action, el)) return;   // 2026-12-10 Completion tab, 2026-12-11 Characters
+    if (action === 'xoPick') { void xoPaths({pick:el.dataset.what === 'game' ? 'game' : 'saves'}); return; }   // 2026-12-14 the Xbox edition's folders
+    if (action === 'xoSearch') { void xoPaths({}); return; }
+    if (action === 'xoForget') { void xoPaths({forget:el.dataset.what === 'game' ? 'game' : 'saves'}); return; }   // 2026-12-15: Use VODKA's settings
     if (action === 'ipToggle') { hideIp = !hideIp; try { localStorage.setItem(IP_KEY, hideIp ? '1' : '0'); } catch { /* this page only */ } render(); toast(t(hideIp ? 'ipHidden' : 'ipShown')); return; }
     if (action === 'tiersToggle') { hideTiers = !hideTiers; try { localStorage.setItem(TIERS_KEY, hideTiers ? '1' : '0'); } catch { /* this page only */ } render(); return; }
     if (action === 'saveFav') { const f = currentSlot()?.file; if (f) { const on = !saveLabel(f).fav; void setFav(on, {file:f}).then(ok=>ok && toast(on ? 'Added to favorites' : 'Removed from favorites')); } return; }

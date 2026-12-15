@@ -87,6 +87,15 @@ if community is not None and not MAC:
 # GarlicTransfer（Electron）的用户数据目录
 GT_DIR = Path.home() / 'Library' / 'Application Support' / 'garlic-transfer' if MAC else Path(os.environ.get('APPDATA', '')) / 'garlic-transfer'
 VERSION = '1.2.1'
+# 2026-12-14 Xbox (VODKA) edition of this fork: Xbox saves only. No PS5, no GarlicSaves, no LAN search, no Astra XO server
+# (main, public_state, XBOX_ONLY_OFF); the page hides all of it (state.xboxOnly). GSE_PS5=1 turns the PS5 editor back on.
+# The editor's start (main) sets it: True unless GSE_PS5=1. An engine only imported (the engine tests, which clear every
+# GSE_ variable first, and the helpers) is the PS5 editor; engine/test_xbox_saves.py turns the Xbox edition on itself.
+XBOX_ONLY = False
+
+
+def xbox_only_wanted():
+    return os.environ.get('GSE_PS5', '').strip() != '1'
 PORT = int(os.environ.get('GSE_PORT', '46606'))
 if LINUX:      # 2026-12-10: where GarlicTransfer (Electron) keeps its data on Linux; the GT_DIR line above is Windows and macOS
     _xdg = os.environ.get('XDG_CONFIG_HOME') or ''     # 2026-12-12: a relative one counts as unset (XDG: it is not valid)
@@ -5391,8 +5400,9 @@ def _libedit_save(slot, data, done, pol):
     stage('ready')
 
 
-def pick_folder():
-    """The folder chosen in the system's own dialog (in front of the window that is in front now), or ''."""
+def pick_folder(title=None):
+    """The folder chosen in the system's own dialog (in front of the window that is in front now), or ''. title: what the
+    Windows dialog asks for (2026-12-14: the Xbox save folder and game; Save Swap's words when None)."""
     if MAC:
         r = subprocess.run(['osascript', '-e', 'POSIX path of (choose folder with prompt "Choose the folder with the saves")'],
                            capture_output=True, text=True, timeout=600)
@@ -5412,7 +5422,7 @@ def pick_folder():
     try:
         name = ctypes.create_unicode_buffer(260)
         info = BROWSEINFO(hwndOwner=user.GetForegroundWindow(), pszDisplayName=ctypes.cast(name, wintypes.LPWSTR),
-                          lpszTitle='Choose the folder or the save file (SARC0001, memory.dat, ZIP)', ulFlags=0x1 | 0x10 | 0x40 | 0x4000)   # folders and files (0.7.7b: the owner's loose SARC0001), with a path box
+                          lpszTitle=title or 'Choose the folder or the save file (SARC0001, memory.dat, ZIP)', ulFlags=0x1 | 0x10 | 0x40 | 0x4000)   # folders and files (0.7.7b: the owner's loose SARC0001), with a path box
         pidl = shell.SHBrowseForFolderW(ctypes.byref(info))
         if not pidl:
             return ''
@@ -5474,18 +5484,57 @@ XBOX_HOST_ID = 'xbox-vodka'
 XBOX_CONSOLE = {'host': '', 'name': 'Xbox (VODKA)', 'hostId': XBOX_HOST_ID, 'firmware': '', 'ps5Pro': False, 'platform': 'xbox'}
 XBOX = {'data': None, 'exe': None, 'user': None}      # this run's VODKA folders (paths stay here, never in STATE)
 XBOX_BACKUPS = DATA / 'xbox_backups'
-XBOX_PATHS = {'t': 0.0, 'v': (False, False)}
-XBOX_NOT_FOUND = ('No VODKA saves were found on this PC. Start VODKA once and make a save in GTA VI, then try again. '
-                  '(VODKA\'s settings name its data folder; GSE_XBOX_DATA can name it too.)')
+if xbox_saves is not None:
+    xbox_saves.CHOICE['file'] = DATA / 'xbox_paths.json'       # Choose save folder / Choose game folder (xbox_paths_post)
+XBOX_PATHS = {'t': 0.0, 'v': None, 'busy': False}
+XBOX_GAME = {'key': None, 'ok': None}          # the helper's last word on the game build (_xbox_game_ok)
+XBOX_LAST = {'where': None, 'code': None, 'detail': None}     # Read from Xbox's last refusal, for those folders (_xbox_last)
+# the refusals of Read from Xbox the start screen keeps showing (until the folders change or a read works)
+XBOX_KEEP = ('xbox_game_version', 'no_story_slot', 'xbox_no_saves', 'xbox_not_found', 'xbox_no_game')
+XBOX_NOT_FOUND = ('No VODKA saves were found on this PC. Choose the save folder (VODKA\'s data folder), or start VODKA once '
+                  'and make a save in GTA VI, then try again.')
 XBOX_NO_SAVES = 'VODKA has no GTA VI story save yet. Save once in the game, then try again.'
 XBOX_ROOM = 4 << 20                   # the largest JSAV written to an Xbox save unless the game wrote a bigger one in it
-XBOX_NO_GAME = ('The game file game_scarlett_master.exe was not found in the game folder VODKA\'s settings name. Check the game '
-                'folder in VODKA (or set GSE_XBOX_GAME), then try again.')
+XBOX_NO_GAME = ('The game file game_scarlett_master.exe was not found in the game folder. Choose the game folder (or check it '
+                'in VODKA), then try again.')
+XBOX_BAD_SAVES = ('That folder holds no VODKA saves (no 7952987A\\saves folder in it or above it). Choose VODKA\'s data '
+                  'folder, or the saves folder in it.')
+XBOX_BAD_GAME = 'game_scarlett_master.exe is not in that folder. Choose the folder of your game files, or the exe itself.'
+XBOX_PICK_TITLE = {'saves': 'Choose VODKA\'s data folder (or the saves folder in it)',
+                   'game': 'Choose the GTA VI game folder (with game_scarlett_master.exe)'}
+XBOX_ONLY_DETAIL = 'This edition edits Xbox (VODKA) saves only. Start it with GSE_PS5=1 for the PS5 editor.'
+# Xbox-only edition (XBOX_ONLY): what needs a PS5, GarlicSaves or the Astra XO server is refused (the page has none of it)
+XBOX_ONLY_OFF = {'/api/discover', '/api/console', '/api/garlic_site', '/api/garlic_key', '/api/garlic_login',
+                 '/api/garlic_login_cancel', '/api/open_discord', '/api/choose_account', '/api/ps5pro', '/api/ipv6_on',
+                 '/api/pair', '/api/download', '/api/refresh_users', '/api/account', '/api/upload', '/api/upload_only',
+                 '/api/forget_account', '/api/open_export', '/api/test_mode', '/api/swap_folder', '/api/comm_signin',
+                 '/api/comm_list', '/api/comm_share', '/api/comm_get', '/api/friend_send', '/api/friend_get',
+                 '/api/phone_start',
+                 # review 2026-12-15: the rest of Community saves, Share with Friends, Save Swap, Restore my saves, the
+                 # phone, Claude Lab and the library editor (PS5 saves or the Astra XO server; the page has none of them)
+                 '/api/swap', '/api/swap_many', '/api/swap_sources', '/api/swap_cars', '/api/swap_label', '/api/backups',
+                 '/api/backup_restore', '/api/friend_sent', '/api/friend_delete', '/api/news_seen', '/api/members_seen',
+                 '/api/phone_info', '/api/phone_stop'}
+XBOX_ONLY_OFF_PREFIX = ('/api/comm_', '/api/lab', '/api/libedit')
 XBOX_GAME_VERSION = 'This game version is not supported yet: its saves cannot be read or written. Nothing was changed.'
 XBOX_RUNNING = 'VODKA is running ({names}). Quit the game and VODKA first, so it cannot save over the change, then try again.'
 XBOX_ONLY_PS5 = 'This is for a PS5, and Xbox (VODKA) saves are open. Choose your PS5 (Change PS5) to use it.'
 XBOX_PS5_ONLY = {'/api/choose_account', '/api/ps5pro', '/api/ipv6_on', '/api/pair', '/api/download', '/api/refresh_users',
                  '/api/account', '/api/upload', '/api/upload_only', '/api/forget_account', '/api/open_export', '/api/test_mode'}
+
+
+XBOX_ICON = (b'<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' '
+             b'viewBox=\'0 0 64 64\'%3E%3Crect width=\'64\' height=\'64\' rx=\'14\' fill=\'%2318803a\'/%3E%3Ctext x=\'32\' y=\'43\' '
+             b'font-family=\'Arial,sans-serif\' font-size=\'30\' font-weight=\'700\' text-anchor=\'middle\' fill=\'%23fff\'%3EVI%3C/text%3E%3C/svg%3E">')
+
+
+def xbox_index(raw):
+    """index.html of the Xbox edition (review 2026-12-15): marked data-edition="xbox", so the page draws the Xbox edition
+    before its first state comes (no PS5, Discord or Community cards for a moment), with a plain title and icon (no Astra
+    XO name or logo, LICENSE). The file itself stays the PS5 editor's."""
+    return (raw.replace(b'<html lang="en">', b'<html lang="en" data-edition="xbox">', 1)
+            .replace('<title>AstraXO · GTA VI Save Editor</title>'.encode('utf-8'), b'<title>GTA VI Save Editor</title>', 1)
+            .replace(b'<link rel="icon" type="image/png" href="astraxo-mark.png">', XBOX_ICON, 1))
 
 
 def xbox_mode():
@@ -5502,25 +5551,168 @@ def _xbox_fail(e):
     return Fail(e.code, detail)
 
 
+def _xbox_look():
+    v = {'data': None, 'exe': None, 'dataFrom': None, 'gameFrom': None, 'dataFound': False, 'saves': 0, 'gameFound': False,
+         'dataGone': False, 'gameGone': False}
+    if xbox_saves is not None:
+        try:
+            w = xbox_saves.find_where()
+            v.update(data=w['data'], exe=w['game'], dataFrom=w['dataFrom'], gameFrom=w['gameFrom'], dataGone=w['dataGone'],
+                     gameGone=w['gameGone'])
+            v['dataFound'] = bool(w['data']) and xbox_saves.saves_root(w['data']).is_dir()
+            v['saves'] = xbox_saves.count_story(w['data']) if v['dataFound'] else 0
+            v['gameFound'] = bool(w['game']) and w['game'].is_file()
+        except OSError:
+            pass
+    return v
+
+
+def _xbox_look_bg():
+    try:
+        v = _xbox_look()
+        XBOX_PATHS.update(t=time.time(), v=v)
+    finally:
+        XBOX_PATHS['busy'] = False
+
+
+def _xbox_where(force=False):
+    """Where VODKA's saves and the game are on this PC (xbox_saves.find_where), looked at every 5 s at most (a state poll
+    comes every second): {data, exe (Paths or None), dataFrom, gameFrom, dataFound, saves (story saves there), gameFound,
+    dataGone, gameGone}. Review 2026-12-15: after the first look a poll never waits on the disk (a sleeping drive): an
+    old answer is looked at again in the background (once at a time) and the poll gets the last one."""
+    now = time.time()
+    if force or XBOX_PATHS['v'] is None:
+        XBOX_PATHS.update(t=now, v=_xbox_look())
+    elif now - XBOX_PATHS['t'] > 5 and not XBOX_PATHS.get('busy'):
+        XBOX_PATHS['busy'] = True
+        threading.Thread(target=_xbox_look_bg, daemon=True).start()
+    return XBOX_PATHS['v']
+
+
+def _xbox_game_key(exe):
+    try:
+        st = Path(exe).stat()
+        return str(exe), st.st_size, st.st_mtime_ns
+    except (OSError, TypeError):
+        return None
+
+
+def _xbox_game_ok(exe):
+    """True / False when the helper already said this game build is / is not the one it knows (the same exe, size and
+    time), None when not checked yet."""
+    k = _xbox_game_key(exe) if exe else None
+    return XBOX_GAME['ok'] if k is not None and XBOX_GAME['key'] == k else None
+
+
+def _xbox_game_note(exe, ok):
+    XBOX_GAME.update(key=_xbox_game_key(exe), ok=ok)
+
+
+def _xbox_last(w):
+    """The last refusal of Read from Xbox for the folders in use now ({code, detail}), or None."""
+    if XBOX_LAST['code'] and XBOX_LAST['where'] == (str(w['data']), str(w['exe'])):
+        return {'code': XBOX_LAST['code'], 'detail': XBOX_LAST['detail']}
+    return None
+
+
 def xbox_view():
-    """state.xbox: is there a VODKA data folder and game on this PC, and the open Xbox session (no path)."""
+    """state.xbox: is there a VODKA data folder with story saves and the game on this PC (what named them, never a path:
+    POST /api/xbox_paths {"look": true} gives the page the folders' last names), and the open Xbox session."""
     if xbox_saves is None:
         return {'available': False}
-    now = time.time()
-    if now - XBOX_PATHS['t'] > 5:            # a state poll every second: VODKA's settings are read every 5 s at most
-        try:
-            data, exe = xbox_saves.find_paths()
-            XBOX_PATHS['v'] = (bool(data) and xbox_saves.saves_root(data).is_dir(), bool(exe) and exe.is_file())
-        except OSError:
-            XBOX_PATHS['v'] = (False, False)
-        XBOX_PATHS['t'] = now
+    w = _xbox_where()
     on = xbox_mode()
     slots = (STATE.get('slots') or []) if on else []
     acc = _xbox_account() if on and STATE.get('session') else {}
     written = any((acc.get('src') or {}).get(k, {}).get('shas') != v.get('shas') for k, v in (acc.get('orig') or {}).items())
-    return {'available': os.name == 'nt', 'dataFound': XBOX_PATHS['v'][0], 'gameFound': XBOX_PATHS['v'][1], 'on': on,
+    game_ok = _xbox_game_ok(w['exe']) if w['gameFound'] else None
+    return {'available': os.name == 'nt', 'dataFound': w['dataFound'], 'gameFound': w['gameFound'], 'on': on,
+            'savesFound': w['saves'] > 0, 'ready': os.name == 'nt' and w['saves'] > 0 and w['gameFound'] and game_ok is not False,
+            'dataFrom': w['dataFrom'], 'gameFrom': w['gameFrom'], 'gameOk': game_ok,
+            # 2026-12-15: a chosen folder that is gone (passed over), and why the saves could not be read at start / last time
+            'dataGone': w['dataGone'], 'gameGone': w['gameGone'], 'lastError': _xbox_last(w),
             'user': (acc.get('user') or None) if on else None, 'slots': len(slots), 'written': bool(written),
             'canRestore': bool(written) or any(s.get('modified') or s.get('base') for s in slots)}
+
+
+def xbox_paths_post(body):
+    """POST /api/xbox_paths: the user's own save folder and / or game, {"saves": path, "game": path}, or {"pick": "saves" |
+    "game"} (the system's folder dialog first; {"cancelled": true} when it was closed). Each is checked (saves: a VODKA data
+    folder with story saves, from any folder in it or above it; game: the exe, which the helper must accept) and kept in
+    DATA\\xbox_paths.json; nothing is kept when one is refused. {"forget": "saves" | "game"} takes that choice back.
+    {} only looks again (Search again). When saves and game are both there (and the game build is not one the helper
+    already refused), the saves are read at once (an xbox_open job; the page asked first when changes would be dropped).
+    envWins: what was kept but is not used, because GSE_XBOX_DATA / GSE_XBOX_GAME names it.
+    {"look": true}: nothing but the answer's `where`, the last two names of the folders in use (never a whole path) and
+    what named them, for the page to show."""
+    if xbox_saves is None or os.name != 'nt':
+        raise Fail('xbox_not_found', 'Xbox (VODKA) saves need Windows.')
+    body = body if isinstance(body, dict) else {}
+    if body.get('look') is True:
+        return {'ok': True, 'where': _xbox_where_view(_xbox_where(force=True))}
+    want = {k: body[k] for k in ('saves', 'game') if isinstance(body.get(k), str) and body[k].strip()}
+    if body.get('pick') in ('saves', 'game'):
+        got = pick_folder(XBOX_PICK_TITLE[body['pick']])
+        if not got:
+            return {'ok': True, 'cancelled': True}
+        want[body['pick']] = got
+    keep = {}
+    if 'saves' in want:
+        data = xbox_saves.normalise_data(want['saves'])
+        if data is None:
+            raise Fail('xbox_bad_saves', XBOX_BAD_SAVES)
+        if not xbox_saves.count_story(data):
+            raise Fail('xbox_no_saves', XBOX_NO_SAVES)
+        keep['data'] = data
+    if 'game' in want:
+        exe = xbox_saves.normalise_game(want['game'])
+        if exe is None:
+            raise Fail('xbox_bad_game', XBOX_BAD_GAME)
+        xbox_saves.RUNNER['fn'] = _xbox_runner
+        try:
+            xbox_saves.check_game(exe)
+        except xbox_saves.XboxError as e:
+            raise _xbox_fail(e)
+        _xbox_game_note(exe, True)
+        keep['game'] = exe
+    # 2026-12-15 {"forget": "saves" | "game"}: the user's choice taken back (VODKA's settings or default folder again)
+    forget = {'saves': 'data', 'game': 'game'}.get(body.get('forget'))
+    if keep or forget:
+        try:
+            xbox_saves.write_choice(**keep, **({forget: None} if forget and forget not in keep else {}))
+        except OSError as e:
+            raise Fail('xbox_write_failed', 'The folder could not be kept (%s).' % type(e).__name__)
+        if keep:
+            log('Xbox: the %s chosen by the user' % ' and '.join({'data': 'save folder', 'game': 'game'}[k] for k in keep))
+        if forget:
+            log('Xbox: the user\'s %s taken back' % {'data': 'save folder', 'game': 'game'}[forget])
+    w = _xbox_where(force=True)
+    job = None
+    if w['saves'] and w['gameFound'] and _xbox_game_ok(w['exe']) is not False and JOB['status'] != 'running':
+        job = start_job('xbox_open', job_xbox_open)
+    # a choice kept while GSE_XBOX_DATA / GSE_XBOX_GAME is set is not used until that is gone: the page says so
+    env = sorted(k for k in keep if w[k + 'From'] == 'env')
+    return {'ok': True, 'job': job, 'kept': sorted(keep), 'envWins': env, 'where': _xbox_where_view(w)}
+
+
+def _xbox_where_view(w):
+    return {'dataPath': xbox_saves.short_path(w['data']), 'gamePath': xbox_saves.short_path(w['exe'].parent if w['exe'] else None),
+            'dataFrom': w['dataFrom'], 'gameFrom': w['gameFrom'], 'dataFound': w['dataFound'], 'gameFound': w['gameFound'],
+            'saves': w['saves']}
+
+
+def xbox_autostart():
+    """Xbox-only edition, at start: VODKA's saves and game found, the saves are read at once (the page shows them without
+    a click). Nothing found: the page's start screen says what is missing."""
+    try:
+        w = _xbox_where(force=True)
+        if os.name == 'nt' and w['saves'] and w['gameFound']:
+            with LOCK:
+                free = JOB['status'] != 'running' and not STATE.get('session')
+            if free:
+                start_job('xbox_open', job_xbox_open)
+    except Exception as e:                    # never stops the editor: Search again / Read from Xbox are on the page
+        note('Xbox: reading the saves at start skipped: %r' % e)
 
 
 def _xbox_account(sess=None):
@@ -5541,6 +5733,7 @@ def _xbox_paths(need_game=True):
     """(data folder, game exe) of VODKA on this PC, or Fail with what is missing."""
     if xbox_saves is None or os.name != 'nt':
         raise Fail('xbox_not_found', 'Xbox (VODKA) saves need Windows.')
+    XBOX_PATHS['t'] = 0.0                       # the page's view looks again too
     data, exe = xbox_saves.find_paths()
     if not data or not xbox_saves.saves_root(data).is_dir():
         raise Fail('xbox_not_found', XBOX_NOT_FOUND)
@@ -5573,16 +5766,39 @@ def _xbox_new_slot(name, dec, user, info):
     except (money.SaveError, struct.error, ValueError, IndexError, KeyError, TypeError):     # not a save this editor reads
         scan = {'items': [], 'ledger': None}; locked = True
     progress, game_saved = (None, None) if locked else swap_info(f)
-    if progress is None and isinstance(info.get('percent'), (int, float)) and info['percent'] > 0:
-        progress = round(min(float(info['percent']), 100.0), 1)
+    pct = info.get('percent')         # the % the game's Load menu shows (the ASAV header) first, the save's own count else
+    menu_pct = round(float(pct), 1) if isinstance(pct, (int, float)) and 0 < pct <= 100 else None
+    if menu_pct is not None:
+        progress = menu_pct
     title = str(info.get('title') or '')[:80]
     return {'file': name, 'inner': name, 'subtitle': title, 'revision': '', 'dir': str(dec), 'account': 'xbox:' + user,
             'items': scan['items'], 'ledger': scan['ledger'], 'modified': False, 'changes': [], 'locked': locked,
             'garageFree': scan.get('garageFree'), 'policySig': policy_sig(mp), 'progress': progress, 'gameSaved': game_saved,
-            'menuSaved': _menu_saved(info.get('time')), 'menuTitle': title or None, 'platform': 'xbox'}
+            'menuSaved': _menu_saved(info.get('time')), 'menuTitle': title or None, 'platform': 'xbox',
+            'menuPct': menu_pct,
+            # the game's Autosave (its header flag; the English game also starts its title so): the page names it and warns,
+            # as for a PS5's memory.dat
+            'auto': bool(info.get('autosave')) or title.lower().startswith('(autosave)')}
 
 
 def job_xbox_open():
+    """Read from Xbox (_xbox_open). Review 2026-12-15: a refusal the user has to act on (XBOX_KEEP: the game version, no
+    readable save, a folder missing) is kept for these folders, so the start screen keeps saying it after Back
+    (state.xbox.lastError); a read that works forgets it."""
+    try:
+        _xbox_open()
+    except Fail as e:
+        if e.code in XBOX_KEEP and xbox_saves is not None:
+            try:
+                data, exe = xbox_saves.find_paths()
+            except OSError:
+                data = exe = None
+            XBOX_LAST.update(where=(str(data), str(exe)), code=e.code, detail=e.detail or '')
+        raise
+    XBOX_LAST.update(where=None, code=None, detail=None)
+
+
+def _xbox_open():
     """Read from Xbox: the story saves of the VODKA user who saved last, as a new session (see above)."""
     stage('xbox_reading')
     data, exe = _xbox_paths()
@@ -5616,8 +5832,10 @@ def job_xbox_open():
             dec.mkdir(parents=True)
             try:
                 xbox_saves.unpack(exe, x / '0', dec / name)
+                _xbox_game_note(exe, True)
             except xbox_saves.XboxError as e:
                 if e.code == 'xbox_game_version':
+                    _xbox_game_note(exe, False)
                     raise
                 log('Xbox: %s cannot be read (%s); left out' % (name, e.detail[:80]))
                 shutil.rmtree(dec, ignore_errors=True)
@@ -5693,7 +5911,7 @@ def _xbox_rebase(sess, slot, jsav):
     _xbox_unprepare(sess, slot)
     progress, game_saved = swap_info(dec)
     with LOCK:
-        if progress is not None:
+        if progress is not None and slot.get('menuPct') is None:    # the header's % stays: a write keeps the Load menu's line
             slot['progress'] = progress
         slot['gameSaved'] = game_saved
 
@@ -6410,6 +6628,8 @@ def diagnose():
 
     def put(cid, title, status, detail, fix=''):
         res[cid] = {'id': cid, 'title': title, 'status': status, 'detail': detail, 'fix': fix}
+    if XBOX_ONLY and xbox_saves is not None:     # 2026-12-14 Xbox-only edition: VODKA's saves and game, VODKA, disk, app
+        return diagnose_xbox(put, res)
     if c and c.get('platform') == 'xbox':        # 2026-12-14: Xbox (VODKA) saves are open, no PS5 in use
         x = xbox_view()
         put('xbox', 'Xbox (VODKA) saves', 'ok' if x.get('dataFound') and x.get('gameFound') else 'warn',
@@ -6487,6 +6707,50 @@ def diagnose():
     put('app', 'App', 'info', 'Version %s · data in %s' % (VERSION, DATA))
     order = ['internet', 'key', 'xbox', 'console', 'paired', 'network', 'ipv6', 'apps', 'disk', 'app']
     return [res[k] for k in order if k in res]
+
+
+def diagnose_xbox(put, res):
+    """Health check of the Xbox-only edition: the save folder, the game, whether VODKA runs, disk space, the app."""
+    w = _xbox_where(force=True)
+    src = {'env': 'set by GSE_XBOX_*', 'chosen': 'chosen in the editor', 'vodka': 'from VODKA\'s settings', 'default': 'VODKA\'s default folder'}
+    if not w['dataFound']:
+        put('xboxSaves', 'Xbox save folder', 'fail', 'Not found', 'Press Choose save folder and pick VODKA\'s data folder.')
+    else:
+        put('xboxSaves', 'Xbox save folder', 'ok' if w['saves'] else 'warn', '%s (%s): %d story saves' % (
+            xbox_saves.short_path(w['data']), src.get(w['dataFrom'], '?'), w['saves']), '' if w['saves'] else XBOX_NO_SAVES)
+    if not w['gameFound']:
+        put('xboxGame', 'Game files', 'fail', 'game_scarlett_master.exe not found', 'Press Choose game folder and pick your GTA VI game folder.')
+    else:
+        ok = _xbox_game_ok(w['exe'])
+        if ok is None and os.name == 'nt':      # review 2026-12-15: the build is checked too (the helper; kept for this exe)
+            xbox_saves.RUNNER['fn'] = _xbox_runner
+            try:
+                xbox_saves.check_game(w['exe'])
+                ok = True
+            except xbox_saves.XboxError as e:
+                ok = False if e.code == 'xbox_game_version' else None
+            if ok is not None:
+                _xbox_game_note(w['exe'], ok)
+        where = '%s (%s)' % (xbox_saves.short_path(w['exe'].parent), src.get(w['gameFrom'], '?'))
+        if ok is False:
+            put('xboxGame', 'Game files', 'fail', where + ': this game version is not supported (needs v1.0.2.1)',
+                'Choose the game files of v1.0.2.1.')
+        else:
+            put('xboxGame', 'Game files', 'ok' if ok else 'warn', where if ok else where + ': the game version could not be checked')
+    try:
+        names = xbox_saves.running_vodka()
+        put('vodka', 'VODKA closed', 'ok' if not names else 'info', 'Not running' if not names else ', '.join(names) + ' is running',
+            '' if not names else 'Quit the game and VODKA before you write to Xbox.')
+    except xbox_saves.XboxError:
+        put('vodka', 'VODKA closed', 'warn', 'Could not be checked', 'Writing waits until the editor can see that VODKA is closed.')
+    try:
+        free = shutil.disk_usage(str(DATA if DATA.exists() else DATA.parent)).free / 1e9
+        put('disk', 'Free disk space', 'ok' if free >= 2 else ('warn' if free >= 0.5 else 'fail'), '%.0f GB free' % free,
+            '' if free >= 2 else 'Free some space: each write keeps a copy of the save first.')
+    except OSError:
+        pass
+    put('app', 'App', 'info', 'Version %s (Xbox edition) · data in %s' % (VERSION, xbox_saves.short_path(DATA)))
+    return [res[k] for k in ('xboxSaves', 'xboxGame', 'vodka', 'disk', 'app') if k in res]
 
 
 # ---------------- HTTP ----------------
@@ -7248,7 +7512,10 @@ def _characters_view(slots):
 
 def public_state():
     cat = catalog_summary()                     # outside LOCK: the first call reads the catalog (main() warms it up)
-    v6 = ipv6_view()                            # outside LOCK too: it reads this PC's network adapters
+    # outside LOCK too: it reads this PC's network adapters; the Xbox edition never has a PS5 (no console, or the Xbox one): not read
+    v6 = None if XBOX_ONLY and (not STATE.get('console') or xbox_mode()) else ipv6_view()
+    if xbox_saves is not None:
+        _xbox_where()                           # outside LOCK too (review 2026-12-15): the first look reads every save header
     with LOCK:
         pol = policy_now()
         sig = policy_sig(money_policy(pol))
@@ -7324,9 +7591,14 @@ def public_state():
         s['community'] = community is not None
         # 2026-12-06 (owner: "Yes, add it"): the free edition has no Astra XO loader, so Community asks for a sign-in there
         s['commLogin'] = community is not None and not community.uses_bridge()
-        s['commUser'] = community.signed_in() if s['commLogin'] else None
+        s['commUser'] = community.signed_in() if s['commLogin'] and not XBOX_ONLY else None
         s['edition'] = 'free' if FREE_BUILD else 'astraxo'
         s['xbox'] = xbox_view()                                    # 2026-12-14 Trial: Xbox (VODKA) saves on this PC
+        s['xboxOnly'] = XBOX_ONLY                                  # 2026-12-14: the Xbox (VODKA) edition: no PS5 anywhere in the page
+        if XBOX_ONLY:          # nothing of the PS5, GarlicSaves or the Astra XO server: the page never waits on them
+            s.update(network={'ok': True, 'proxy': False}, garlic=None, members=None, whatsNew=None, community=False,
+                     commLogin=False, commUser=None, lab=False, libeditAvailable=False, limits=None,
+                     phone={'available': False, 'on': False, 'seen': None})
         return s
 
 
@@ -7465,7 +7737,9 @@ class H(BaseHTTPRequestHandler):
             return self._send_rim(mod.group(1), mod=True)
         cp = COMM_ROUTE.fullmatch(path)
         dp = DRAFT_ROUTE.fullmatch(path)
-        if cp or dp:                             # Community saves: a shared save's photo (from the Astra XO server, kept here), or a draft
+        if (cp or dp) and XBOX_ONLY:             # 2026-12-15: the Xbox edition has no Community saves (Astra XO server)
+            return self._send(404, {'error': 'not_found'})
+        if cp or dp:                          # Community saves: a shared save's photo (from the Astra XO server, kept here), or a draft
             data = comm_photo(cp.group(1), int(cp.group(2))) if cp else comm_draft(dp.group(1))
             if not data:
                 return self._send(404, {'error': 'not_found'})
@@ -7522,7 +7796,10 @@ class H(BaseHTTPRequestHandler):
         if UI.resolve() not in f.parents or not f.is_file():
             return self._send(404, {'error': 'not_found'})
         ctype = PAGE_TYPES.get(f.suffix.lower()) or UI_TYPES.get(f.suffix.lower()) or mimetypes.guess_type(str(f))[0] or 'application/octet-stream'   # by ending first: see PAGE_TYPES
-        self._send(200, raw=f.read_bytes(), ctype=ctype + ('; charset=utf-8' if f.suffix in ('.html', '.js', '.css') else ''))
+        raw = f.read_bytes()
+        if XBOX_ONLY and rel == 'index.html':
+            raw = xbox_index(raw)
+        self._send(200, raw=raw, ctype=ctype + ('; charset=utf-8' if f.suffix in ('.html', '.js', '.css') else ''))
 
     def do_POST(self):
         if not self._local_only():
@@ -7535,6 +7812,12 @@ class H(BaseHTTPRequestHandler):
             path = self.path.split('?')[0]
             if path == '/api/test_mode' and (not test_mode_available() or TRIALS_ALWAYS_OPEN):
                 return self._send(404, {'error': 'not_found'})     # 0.4.0: the user build has no Test mode at all
+            if XBOX_ONLY and (path in XBOX_ONLY_OFF or path.startswith(XBOX_ONLY_OFF_PREFIX)):   # 2026-12-14 Xbox-only edition: no PS5, GarlicSaves or Astra XO server
+                raise Fail('xbox_mode', XBOX_ONLY_DETAIL)
+            if XBOX_ONLY and path == '/api/network':  # nothing to check: the page never waits on GarlicSaves
+                return self._send(200, {'ok': True, 'proxy': False})
+            if path == '/api/xbox_paths':        # 2026-12-14: Choose save folder / Choose game folder / Search again
+                return self._send(200, xbox_paths_post(body))
             if path == '/api/discover':
                 cons = discover()
                 return self._send(200, {'consoles': cons})
@@ -7861,7 +8144,7 @@ class H(BaseHTTPRequestHandler):
 import ipaddress, secrets
 PHONE_PORTS = range(47200, 47300)
 PHONE_COOKIE = 'gse_phone'
-PHONE_ONLY_PC = {'/api/quit', '/api/pick_folder', '/api/garlic_site', '/api/garlic_login', '/api/garlic_login_cancel', '/api/open_credit',
+PHONE_ONLY_PC = {'/api/quit', '/api/pick_folder', '/api/xbox_paths', '/api/garlic_site', '/api/garlic_login', '/api/garlic_login_cancel', '/api/open_credit',
                  '/api/open_export', '/api/phone_start', '/api/phone_stop', '/api/phone_info', '/api/ipv6_on'}     # ipv6_on: Windows asks on the PC
 PHONE_UPLOAD_MAX = 256 << 20
 PHONE_INBOX = DATA / 'phone_inbox'
@@ -8441,6 +8724,7 @@ def already_running():
         r = c.getresponse()
         j = json.loads(r.read().decode('utf-8'))
         if r.status == 200:
+            RUNNING_PING.clear(); RUNNING_PING.update(j if isinstance(j, dict) else {})
             return j.get('app') == 'gta6-save-editor'
         # 2026-12-12: the editor of another user account of this PC holds the port (with GSE_ANY_USER=1 here, nothing
         # above could tell). This copy cannot take it anyway: the page opened next says why, and a terminal too.
@@ -8474,9 +8758,13 @@ def port_of_other_user():
     raise SystemExit(1)
 
 
+RUNNING_PING = {}           # already_running: what the editor already on the port said (its edition: main)
+
+
 def ping_info():
     with LOCK:
         return {'app': 'gta6-save-editor', 'version': VERSION, 'mode': 'astraxo' if AXO_TOKEN else 'standalone',
+                'edition': 'xbox' if XBOX_ONLY else 'ps5',      # 2026-12-15: an old PS5 editor on the port is not reopened (main)
                 'kind': 'owner' if OWNER_BUILD else 'free' if FREE_BUILD else 'user',     # which build this is (tools\build_editor.ps1 -Kind)
                 'session': AXO_SESSION, 'busy': JOB['status'] == 'running', 'readyToUpload': bool(STATE.get('readyToUpload')),
                 'job': {'kind': JOB['kind'], 'status': JOB['status']}, 'pid': os.getpid()}
@@ -8553,12 +8841,22 @@ def idle_watch():
 
 def main():
     import webbrowser
+    global XBOX_ONLY
+    XBOX_ONLY = xbox_only_wanted()              # 2026-12-14: the Xbox (VODKA) edition unless GSE_PS5=1
     url = 'http://127.0.0.1:%d' % PORT
     open_ui = (FROZEN or '--open' in sys.argv) and not os.environ.get('GSE_NO_OPEN') and not AXO_TOKEN
     if ASTRAXO_ONLY and not AXO_TOKEN:          # only Astra XO starts the editor (see AXO_TOKEN above)
         open_astraxo()
         return
     if already_running():                       # 已经开着：只把页面再打开一次
+        # 2026-12-15 (the owner still saw the GarlicSaves login: an older editor held the port and its page was opened):
+        # another edition there (an editor from before the Xbox edition names none) is not opened; this copy says why
+        if RUNNING_PING.get('edition', 'ps5') != ('xbox' if XBOX_ONLY else 'ps5'):
+            sys.stderr.write('Another GTA VI Save Editor (%s, pid %s) already runs on port %d. Press Quit in its page (or set '
+                             'GSE_PORT to another port), then start this one again.\n'
+                             % ({'xbox': 'the Xbox edition', 'ps5': 'the PS5 edition'}.get(RUNNING_PING.get('edition'), 'an older version'),
+                                RUNNING_PING.get('pid', '?'), PORT))
+            sys.exit(1)
         if open_ui:
             webbrowser.open(url)
         return
@@ -8584,17 +8882,21 @@ def main():
         threading.Thread(target=startup_cleanup, daemon=True).start()
     if AXO_PID or AXO_TOKEN:
         threading.Thread(target=loader_watch, daemon=True).start()
-    if OWNER_BUILD and community is not None and members is not None:   # 0.6.3: ring when someone makes an account (asks the server every minute)
+    if OWNER_BUILD and community is not None and members is not None and not XBOX_ONLY:   # 0.6.3: ring when someone makes an account (asks the server every minute)
         members.start(_members_fetch, DATA / 'members_seen.json')
     print('GTA6 Save Editor running: ' + url, flush=True)
-
-    def check_network():    # the page blocks every button until this is known, so do it right away
-        ok = G.reachable()
+    if XBOX_ONLY:               # 2026-12-14 Xbox-only edition: no GarlicSaves check, no PS5 search: VODKA's saves at once
         with LOCK:
-            if STATE['network'] is None:
-                STATE['network'] = net_state(ok)
-    threading.Thread(target=check_network, daemon=True).start()
-    threading.Thread(target=auto_connect, daemon=True).start()
+            STATE['network'] = {'ok': True, 'proxy': False}
+        threading.Thread(target=xbox_autostart, daemon=True).start()
+    else:
+        def check_network():    # the page blocks every button until this is known, so do it right away
+            ok = G.reachable()
+            with LOCK:
+                if STATE['network'] is None:
+                    STATE['network'] = net_state(ok)
+        threading.Thread(target=check_network, daemon=True).start()
+        threading.Thread(target=auto_connect, daemon=True).start()
     if FROZEN:
         threading.Thread(target=idle_watch, daemon=True).start()
     if open_ui:

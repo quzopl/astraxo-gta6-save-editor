@@ -2211,8 +2211,9 @@ async function sharePartsChecks() {
     check(J(adds) === J(['emerus|x=12345678']) && S0.msgs.get(key2)?.kind === 'ok','Share files (meanwhile): with the file still there the car is added'); }
   console.log('PASS: Car parts codes and share files (Trial): the card, the cars, what goes on and why not, put on own and new cars through the Car Studio\'s choices, Copy parts, files with one Add each, hostile text, late answers, 10 languages.');
 }
-function createHarness(mock = true, storage = new Map(), failStartup = false, query = '', live = false, late = []) {   // late: files left out, for the page to ask for (doc.asked)
+function createHarness(mock = true, storage = new Map(), failStartup = false, query = '', live = false, late = [], edition = '') {   // late: files left out, for the page to ask for (doc.asked); edition: index.html's data-edition (the engine's Xbox edition marks it)
   const Kind = live ? LiveElement : Element, doc = {activeElement:null,title:'',documentElement:new Kind('html')};
+  if (edition) doc.documentElement.attrs['data-edition'] = edition;
   const root = new Kind('div',{id:'app'},doc);
   if (live) doc.createElement = tag=>{ assert.equal(tag,'template','Only <template> is made while drawing'); const t = new LiveElement(tag,{},doc); t.content = new LiveElement('fragment',{},doc); Object.defineProperty(t,'innerHTML',{set(html) { t.content.innerHTML = html; }}); return t; };
   doc.getElementById = id=>id === 'app' ? root : root.querySelector('#'+id);
@@ -3268,6 +3269,7 @@ async function main() {
   await moneyPageChecks();
   await outfitGuideChecks();   // 2026-12-12 (audit): how to wear a new outfit, Wear now with a look, save numbers, no In the game box
   await saveTimeChecks();   // 2026-12-12 (the owner: "the game save and in tool should show the same timing!"): times and order as the game lists them
+  await xboxOnlyChecks();   // 2026-12-14 the Xbox (VODKA) edition of this fork: its start screen and its clean left column
   console.log('PASS: 0.6.4 one PSN account with saves of both GTA VI versions: Choose a console user lists it once (with its 2 versions); the account list, the account menu and the bar name each version; the other version can be opened.');
   console.log('PASS: 0.6.3 Join our Discord welcome (once, after What’s new, Join / Maybe later, 10 languages), new members (owner copy: bell, popup, 7 days, Seen), account bar on top + sidebar card under the steps.');
   console.log(`PASS: ${scenarios.length} scenarios × 10 languages; ${assertions} assertions.`);
@@ -3280,6 +3282,112 @@ async function main() {
 // download each entry names its version, only the open entry is "Open now", and the other version can be opened.
 // 0.8.6 Hide IP (a Discord user: "also add a hide ip"): the switch beside the language menu masks every IPv4 address in the
 // page's text (home ranges keep their first two parts), keeps attributes as they are, is remembered on this PC and turns off again.
+// 2026-12-14 the Xbox (VODKA) edition of this fork (the engine's state.xboxOnly; GSE_PS5=1 brings the PS5 editor back, which
+// every other check here covers): on the live page with the engine's answers, (1) nothing found: the start screen with the two
+// folders, Choose save folder / Choose game folder / Search again and a refusal in the page's words; (2) the saves found, no
+// game: the saves row with its folder's short name and where it came from; (3) an Xbox session: the edit page, Write to Xbox
+// as the third step, the Autosave named and warned about. Everywhere: a plain title, no Astra XO name or logo, no Discord,
+// members, Community, Share with Friends, PSN account, GarlicSaves key, PS5 search, news or Hide IP; 10 languages
+async function xboxOnlyChecks() {
+  const settle = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise(resolve=>setImmediate(resolve)); };
+  const deep = el => el ? el.textContent + ' ' + el.children.map(deep).join(' ') : '', say = el => deep(el).replace(/\s+/g,' ').trim(), copy = x => JSON.parse(JSON.stringify(x));
+  const D = createHarness().sandbox, UI = D.UI_COPY, EN = UI.en, LANGS = Object.keys(D.UI_LANGUAGES);
+  const WHERE = {dataPath:'…\\Games\\vodka-data', gamePath:'…\\Games\\GTA VI', dataFrom:'vodka', gameFrom:'chosen', dataFound:true, gameFound:true, saves:6};
+  async function page(kind, {answer = {}, lang = 'en', xbox = {}} = {}) {
+    const st = copy(D.SaveDemo.create('edit').state), sent = [];
+    Object.assign(st, {xboxOnly:true, garlic:null, members:null, whatsNew:null, community:false, commLogin:false, phone:{available:false,on:false,seen:null}, lab:false, ipv6:null, network:{ok:true,proxy:false}});
+    st.xbox = {available:true, dataFound:kind !== 'missing', savesFound:kind !== 'missing', gameFound:kind === 'open', ready:kind === 'open', dataFrom:kind === 'missing' ? null : 'vodka',
+      gameFrom:kind === 'open' ? 'chosen' : null, on:kind === 'open', user:null, slots:0, written:false, canRestore:false, gameOk:kind === 'open' ? true : null, dataGone:false, gameGone:false, lastError:null, ...xbox};
+    if (kind === 'open') {
+      Object.assign(st, {console:{host:'',name:'Xbox (VODKA)',hostId:'xbox-vodka',firmware:'',ps5Pro:false,platform:'xbox',sameSubnet:null,tzGuess:null}, paired:true, accounts:[], user:{id:'xbox:u',name:'Xbox (VODKA)'}, readyToUpload:false});
+      st.slots.forEach(s=>{ s.platform = 'xbox'; });
+      const auto = st.slots.find(s=>!s.locked); auto.auto = true; auto.file = auto.inner = 'SARC0015';   // the Xbox Autosave, the only save that reads
+      st.slots.filter(s=>s !== auto).forEach(s=>{ s.locked = true; });
+      st.xbox.slots = st.slots.length;
+    } else Object.assign(st, {console:null, paired:false, hasSession:false, slots:[], user:null, accounts:[], readyToUpload:false});
+    const r = createHarness(false); await settle(2);
+    r.sandbox.fetch = async(url, options = {})=>{ if (options.method !== 'POST') return {ok:true, json:async()=>copy(st)};
+      const body = JSON.parse(options.body || '{}'), route = url.replace('/api/',''); sent.push({route, body});
+      const x = answer[route] ? answer[route](body) : route === 'xbox_paths' ? {ok:true, where:kind === 'missing' ? {...WHERE, dataPath:null, gamePath:null, dataFrom:null, gameFrom:null, dataFound:false, gameFound:false, saves:0} : WHERE}
+        : route === 'catalog' ? copy(D.SaveDemo.catalog(body.kind, body.inv, 'edit', st.policy)) : route === 'wardrobe_list' ? {items:[]} : {};
+      return x?.error ? {ok:false, status:409, json:async()=>copy(x)} : {ok:true, json:async()=>copy(x)}; };
+    if (lang !== 'en') r.language(lang);
+    await r.timeouts.pop().fn(); await settle();
+    return {r, st, sent, Q:s=>r.root.querySelector(s), QA:s=>r.root.querySelectorAll(s)};
+  }
+  const clean = (p, where) => {      // what the Xbox edition never shows (of the edit page: its head and save pickers; the game's own words are below)
+    const main = p.Q('#ed-cats') ? [say(p.Q('.main-card .card-head')), say(p.Q('.main-card .pickers'))].join(' ') : say(p.Q('.main-card'));
+    const text = [say(p.Q('.sidebar')), main, say(p.Q('.footer')), say(p.Q('.stepper'))].join(' | ');
+    const gone = ['#nav-discord','#nav-members','#nav-community','#nav-friends','.brand-logo','.wordmark','.acct-bar','.key-card','[data-action="garlicLogin"]','[data-action="discover"]','[data-action="changeConsole"]','[data-action="ipToggle"]','.news-pill','#nav-phone','#nav-restore','#swap-box','#ps5tz']
+      .filter(s=>p.Q(s));
+    check(!gone.length && !/Astra|Discord|GarlicSaves|PS5|PSN/.test(text), `Xbox edition (${where}): no Astra XO name or logo, Discord, members, Community, Friends, PSN account, GarlicSaves, PS5 search, Hide IP or Save Swap`, gone.join() || text.match(/.{0,40}(Astra|Discord|GarlicSaves|PS5|PSN).{0,40}/)?.[0]);
+    check(say(p.Q('.xo-title')) === 'GTA VI Save Editor' && say(p.Q('.xo-tag')) === 'Xbox' && say(p.Q('.footer')) === EN.xoFooter, `Xbox edition (${where}): a plain title with an Xbox tag, the edition's own footer`);
+    check(p.QA('.sidebar .step').map(say).map(s=>s.replace(/\s*0\d$/,'')).join('|') === [EN.xoStepSaves, EN.steps[2], EN.xbWrite].join('|') && p.Q('#nav-history') && p.Q('#nav-health') && p.Q('#nav-about') && p.QA('.sidebar .nav-item').length === 3,
+      `Xbox edition (${where}): the steps Saves, Edit save, Write to Xbox; Tools: History, Health check, About`, p.QA('.sidebar .step').map(say).join('|'));
+  };
+  // (1) nothing found
+  { const p = await page('missing');
+    clean(p, 'nothing found');
+    check(p.Q('#xo-saves')?.attrs.class.includes('missing') && p.Q('#xo-game')?.attrs.class.includes('missing') && say(p.Q('#xo-saves')).includes(EN.xoNotFound)
+      && p.Q('#xo-saves [data-action="xoPick"][data-what="saves"]') && p.Q('#xo-game [data-action="xoPick"][data-what="game"]') && p.Q('#xo-search') && !p.Q('#xbox-open'),
+      'Xbox edition: nothing found: both folders say Not found, with Choose save folder, Choose game folder and Search again; no Open');
+    check(say(p.Q('#screen-title')) === EN.xoStartTitle && say(p.Q('.xo-why')) === EN.xoSavesHint && say(p.Q('.coach')).includes(EN.xoCoachT), 'Xbox edition: the start screen says what is missing and where VODKA keeps the saves');
+    check(p.sent.some(x=>x.route === 'xbox_paths' && x.body.look === true), 'Xbox edition: the page asks the engine for the folders’ names (never in the state)');
+    p.r.click('#xo-search'); await settle();
+    p.r.click('#xo-game [data-action="xoPick"]'); await settle();
+    check(p.sent.some(x=>x.route === 'xbox_paths' && JSON.stringify(x.body) === '{}') && p.sent.some(x=>x.route === 'xbox_paths' && x.body.pick === 'game'), 'Xbox edition: Search again posts {}, Choose game folder {pick:"game"}');
+    check(!p.sent.some(x=>!['xbox_paths'].includes(x.route)), 'Xbox edition: the start screen posts nothing else (no PS5 search, no GarlicSaves)', p.sent.map(x=>x.route).join()); }
+  { const p = await page('missing', {answer:{xbox_paths:b=>b.look ? {ok:true, where:{}} : {error:'xbox_bad_saves', detail:'[engine]'}}});
+    p.r.click('#xo-saves [data-action="xoPick"]'); await settle();
+    check(say(p.Q('#xo-error')) === EN.errors.xbox_bad_saves, 'Xbox edition: a refused folder is said in the page’s words', say(p.Q('#xo-error'))); }
+  // (2) the saves found, no game
+  { const p = await page('nogame'); clean(p, 'no game');
+    check(p.Q('#xo-saves')?.attrs.class.includes('ok') && say(p.Q('#xo-saves')).includes(WHERE.dataPath) && say(p.Q('#xo-saves')).includes(EN.xoFromVodka) && p.Q('#xo-saves [data-action="xoPick"]')?.attrs.class.includes('link-btn')
+      && p.Q('#xo-game')?.attrs.class.includes('missing') && say(p.Q('.xo-why')) === EN.xoGameHint, 'Xbox edition: saves found (short folder name, from VODKA’s settings, Change), the game missing (Choose game folder)');
+    check(say(p.Q('#xo-side-saves')).includes(WHERE.dataPath) && p.Q('#xo-side-game [data-action="xoPick"][data-what="game"]'), 'Xbox edition: the left column’s Xbox card shows the same two folders'); }
+  // (3) an Xbox session
+  { const p = await page('open'); clean(p, 'saves open');
+    check(p.Q('#ed-cats') && p.Q('.sidebar .step[aria-current="step"]') && say(p.Q('.sidebar .step[aria-current="step"]')).startsWith(EN.steps[2]) && p.Q('#xbox-reread') && !p.Q('#dd-account'),
+      'Xbox edition: the saves open on the edit page (step 2 of 3), Read from Xbox again in the Xbox card, no PSN account menu');
+    check(p.Q('.autosave-warn') && say(p.Q('.autosave-warn')).includes(EN.autoWarnTitle) && say(p.Q('.autosave-warn')).includes(EN.xoAutoNone), 'Xbox edition: the Xbox Autosave is named and warned about (as a PS5’s memory.dat)'); }
+  // review 2026-12-15: (4) before the first state, the page served as the Xbox edition (index.html data-edition="xbox") draws
+  // no PS5, Discord, Community or Friends card for a moment; (5) a game build the helper refused and the last refusal stay
+  // on the start screen (no Open); (6) a chosen folder that is gone, and Use VODKA's settings; (7) Save Doctor, Inspect save,
+  // History and the prepared banner without a PS5, a download or Discord
+  { const r = createHarness(false, new Map(), false, '', false, [], 'xbox'), Q = s=>r.root.querySelector(s);
+    const side = say(Q('.sidebar')), gone = ['.brand-logo','.wordmark','#nav-discord','#nav-members','#nav-community','#nav-friends','.key-card','#nav-restore'].filter(s=>Q(s));
+    check(Q('.sidebar') && !gone.length && !/Astra|Discord|PS5|Connect/.test(side) && say(Q('.xo-title')) === 'GTA VI Save Editor' && r.root.querySelectorAll('.sidebar .step').length === 3 && r.doc.title.startsWith('GTA VI Save Editor'),
+      'Xbox edition, before the first state: a plain title and the three Xbox steps, no PS5, Discord, Community or Friends card', gone.join() || side.slice(0, 160)); }
+  { const p = await page('nogame', {xbox:{gameFound:true, gameOk:false, ready:false, lastError:{code:'xbox_game_version', detail:'[engine]'}}});
+    check(p.Q('#xo-game')?.attrs.class.includes('missing') && say(p.Q('#xo-game')).includes(EN.xoGameVersion) && p.Q('#xo-game [data-action="xoPick"][data-what="game"]')
+      && say(p.Q('#xo-last')) === EN.errors.xbox_game_version && !p.Q('#xbox-open') && say(p.Q('.xo-why')) === EN.xoGameVersionHint,
+      'Xbox edition: a game version the editor does not know: the game row says so (Choose game folder), the refusal stays on the start screen, no Open', say(p.Q('.main-card'))); }
+  { const p = await page('nogame', {xbox:{gameFound:true, gameOk:true, ready:true, lastError:{code:'no_story_slot', detail:''}}});
+    check(say(p.Q('#xo-last')) === EN.errors.no_story_slot && !p.Q('#xbox-open') && say(p.Q('.xo-why')) === EN.xoLastHint && p.Q('#xo-search'),
+      'Xbox edition: no save could be read: said on the start screen after Back, with Search again (not Open)'); }
+  { const p = await page('nogame', {xbox:{dataFrom:'chosen', gameGone:true}});
+    check(say(p.Q('#xo-game')).includes(EN.xoChosenGone) && p.Q('#xo-saves [data-action="xoForget"][data-what="saves"]') && !p.Q('#xo-game [data-action="xoForget"]'),
+      'Xbox edition: a chosen folder that is gone is said; a chosen save folder can be taken back (Use VODKA’s settings)');
+    p.r.click('#xo-saves [data-action="xoForget"]'); await settle();
+    check(p.sent.some(x=>x.route === 'xbox_paths' && x.body.forget === 'saves'), 'Xbox edition: Use VODKA’s settings posts {forget:"saves"}'); }
+  { const p = await page('missing');
+    p.r.click('#nav-doctor'); await settle();
+    const t = say(p.Q('.main-card'));
+    check(t.includes(EN.xoDocNoSave) && t.includes(EN.xoDocNoSaveD) && !p.Q('.main-card [data-action="download"]') && !/PS5|Discord|[Dd]ownload/.test(t),
+      'Xbox edition: Save Doctor with no saves open asks to read the Xbox saves (no Download, no PS5)', t.slice(0, 200));
+    p.r.click('[data-action="inspectOpen"]'); await settle();
+    const ti = say(p.Q('.main-card'));
+    check(ti.includes(EN.xoInsIntro) && ti.includes(EN.xoDocNoSave) && !ti.includes(EN.insOnPc) && !/PS5|Discord/.test(ti) && !p.sent.some(x=>x.route === 'swap_sources'),
+      'Xbox edition: Inspect save shows no "On this PC" (Save Swap) list and never asks for it', ti.slice(0, 200)); }
+  { const p = await page('open');
+    p.r.click('#nav-doctor'); await settle();
+    check(!/PS5|Discord/.test(say(p.Q('.doc-trial'))) && say(p.Q('.doc-trial')) === EN.xoDocTrial, 'Xbox edition: Save Doctor’s Trial line names no PS5 or Discord'); }
+  // every language: the start screen and the left column, translated, nothing missing
+  for (const lang of LANGS) { const T = UI[lang], p = await page('nogame', {lang});
+    check(!p.r.root.innerHTML.includes('undefined') && say(p.Q('#xo-game')).includes(T.xoPickGame) && say(p.Q('#screen-title')) === T.xoStartTitle && say(p.Q('.footer')) === T.xoFooter
+      && p.QA('.sidebar .step').length === 3, `${lang}: the Xbox edition’s start screen and left column, translated`); }
+  console.log('PASS: 2026-12-14 the Xbox (VODKA) edition: the start screen (two folders, Choose, Change, Search again, a refusal in the page’s words), the saves open with three steps, the Autosave warned about, a clean left column with no Astra XO, Discord, PS5 or GarlicSaves (also before the first state), an unsupported game and the last refusal kept on the start screen, a chosen folder gone and Use VODKA’s settings, Save Doctor and Inspect save without a PS5, 10 languages.');
+}
 async function hideIpChecks() {
   const deep = el => el ? el.textContent + ' ' + el.children.map(deep).join(' ') : '';
   const storage = new Map();
