@@ -54,6 +54,15 @@
   // Xbox one data-edition="xbox"), so the PS5 cards never show for a moment
   const BOOT_XO = document.documentElement?.dataset?.edition === 'xbox';
   const xboxOnly = () => state ? state.xboxOnly === true : BOOT_XO;
+  // 2026-12-15 (the fork owner: no Trial anywhere, everything always on): the Xbox edition takes the Trial wording out of
+  // the drawn page (maskHtml), in every language: "(Trial)", "· Trial" and a sentence that starts with "Trial:". The labels
+  // themselves are hidden by styles.css (html.no-trial). Longer words first (Testphase before Test).
+  const TRIAL_WORDS = 'Trial|Testphase|Teste|Test|Essai|Пробная версия|Проба|시험판|체험판|체험|Prueba|试用|试验|試用|試驗|お試し';
+  const TRIAL_PAREN = new RegExp(`\\s?[(（]\\s*(?:${TRIAL_WORDS})\\s*[)）]`, 'gi');
+  const TRIAL_SENT = new RegExp(`(^|[.。!！?？]\\s*)(?:${TRIAL_WORDS})\\s*[:：][^.。!！?？]*[.。!！?？]?\\s*`, 'gi');
+  const TRIAL_DOT = new RegExp(`\\s*·\\s*(?:${TRIAL_WORDS})(?=$|\\s)`, 'gi');
+  const untrial = s => s.replace(TRIAL_PAREN, '').replace(TRIAL_SENT, '$1').replace(TRIAL_DOT, '');
+
   let xoUi = {where:null,sig:'',loading:false,error:''};   // the folders in use (POST /api/xbox_paths {look:true}), a refusal
   const blocked = () => exited || quitting || pending || offline || running() || state?.network?.ok !== true;
   const subnetMismatch = () => state?.console?.sameSubnet === false;
@@ -131,7 +140,11 @@
   // 0.7.0 (the owner: "just hide the autosave ... so people don't get confused"): the Autosave is left out of the save
   // list while the account has a normal save; with no normal save it stays (with the warning, autoWarn) so it can be edited.
   function isAuto(s) { return !!s && (/memory\.dat$/i.test(s.inner || '') || /sce_sdmemory/i.test(s.file || '') || s.auto === true); }   // 2026-12-14: an Xbox save the engine marks auto (its header's flag)
-  function autoHidden(s) { return isAuto(s) && (state?.slots || []).some(x=>!x.locked && !isAuto(x)); }
+  function autoHidden(s) { return isAuto(s) && !xbox() && (state?.slots || []).some(x=>!x.locked && !isAuto(x)); }
+  // 2026-12-15 Xbox (the fork owner: the money was not in the game; the edit went into a save the game did not start from):
+  // the game starts from its newest save, the Autosave too. So on Xbox the Autosave is listed, that save is picked first and
+  // marked (xoStartTag), and another save gets a warning with one click to it (autoWarn)
+  const xoStart = () => xbox() ? latest((state?.slots || []).filter(s=>!s.locked)) : null;
   function currentSlot() { return libMode() ? state.libedit : state?.slots?.find(s=>s.file === selected); }
   // 2026-12-05 (Trial): the variants fix also goes into every other save of this PS5 user that hides variants (the
   // engine's _variants_other_saves); these are the ones the page names. Never in the library editor.
@@ -141,7 +154,7 @@
   function syncDraft() {
     const slots = state?.slots || [];
     if (libMode()) selected = LIB;
-    else if (!slots.some(s=>s.file === selected && !s.locked && !autoHidden(s))) selected = (latest(slots.filter(s=>!s.locked && !isAuto(s))) || slots.find(s=>isAuto(s) && !s.locked))?.file || '';   // 0.7.0: the newest normal save first (the owner: hide the Autosave), else the Autosave
+    else if (!slots.some(s=>s.file === selected && !s.locked && !autoHidden(s))) selected = (xbox() ? xoStart() : latest(slots.filter(s=>!s.locked && !isAuto(s))) || slots.find(s=>isAuto(s) && !s.locked))?.file || '';   // 0.7.0: the newest normal save first (the owner: hide the Autosave), else the Autosave
     const slot = currentSlot();
     const version = JSON.stringify([state?.console?.host, state?.user?.id, selected,slot?.revision,slot?.items]);
     if (version !== draftVersion) {
@@ -2089,11 +2102,18 @@
   // under the save picker, with one click to the newest normal save of the same account.
   const isAutosave = isAuto;
   function autoWarn(s) {
+    if (xbox()) return xoStartWarn(s);
     if (!isAutosave(s)) return '';
     const other = latest((state?.slots || []).filter(x=>!x.locked && !isAutosave(x)));
     const L = other ? saveLabel(other.file) : null;
     const name = other ? (L.name || other.subtitle || slotLabel(other.file)) : '';
     return `<div class="banner warn autosave-warn" role="alert">${icon('alert')}<span><strong>${esc(t('autoWarnTitle'))}</strong> ${esc(t('autoWarnBody'))}</span>${other ? `<button class="btn" data-action="pickSlot" data-value="${esc(other.file)}">${esc(tv('autoWarnSwitch',{name}))}</button>` : `<em class="muted small">${esc(t(xbox() ? 'xoAutoNone' : 'autoWarnNone'))}</em>`}</div>`;
+  }
+  function xoStartWarn(s) {
+    const st = xoStart();
+    if (!s || !st || st.file === s.file) return '';
+    const L = saveLabel(st.file), name = L.name || st.subtitle || slotLabel(st.file), meta = slotMeta(st);
+    return `<div class="banner warn autosave-warn" role="alert">${icon('alert')}<span><strong>${esc(t('xoNotStartTitle'))}</strong> ${esc(tv('xoNotStartBody',{name:meta ? `${name} (${meta})` : name}))}</span><button class="btn" data-action="pickSlot" data-value="${esc(st.file)}">${esc(tv('autoWarnSwitch',{name}))}</button></div>`;
   }
   // 2026-12-12 (a known cause of "my edit is gone"): PS Plus auto-sync can put an older copy of the save back. One line
   // under the list of saves that go up, and under the list on Upload complete
@@ -5764,7 +5784,7 @@
     const common = slot.items.filter(i=>i.kind !== 'other' && !HIDDEN_KINDS.has(i.kind)), advanced = slot.items.filter(i=>i.kind === 'other'), accs = state.accounts || [];
     // every account on the PS5 at the last download: pick one, then any of its saves; no-save accounts are shown, not pickable
     const accountDd = accs.length > 1 ? dropdown('account',`PSN accounts on ${state.console?.name || 'the PS5'}`,accs.map((a,i)=>a.noSave ? {value:'none:'+a.owner,title:a.name,sub:(a.new ? 'New account' : 'On this PS5')+' · no GTA VI save yet',badge:'No save',badgeClass:'warn',disabled:true} : {value:String(a.entryId),title:a.name,sub:(a.saved || accVer(a) ? accSaved(a) : '')+(a.downloaded === false ? ' · click to download' : ''),badge:a.new ? 'New account' : i === 0 ? 'Last played' : ''}),String(accs.find(accOpen)?.entryId ?? ''),'pickAccount',blocked())+`<p class="muted small account-note">${accs.length} ${accs.length === 1 ? 'account' : 'accounts'} on the PS5 at your last download. Added or removed one? ${button('Download again','download','link-btn',blocked() || needKey())} to refresh the list.</p>` : '';
-    const saveDd = dropdown('save',t('slots'),ddOrder(slots.filter(s=>!autoHidden(s)).sort((a,b)=>(saveLabel(b.file).fav ? 1 : 0) - (saveLabel(a.file).fav ? 1 : 0))).map(s=>{ const L = saveLabel(s.file); return {value:s.file,star:{on:!!L.fav,label:`${t(L.fav ? 'favRemove' : 'favAdd')}: ${L.name || s.subtitle || slotLabel(s.file)}`},title:(L.name || s.subtitle || s.file),titleClass:'slot-title',sub:[L.name ? s.subtitle || s.file : '', slotMeta(s) || `${t('revision')} ${s.revision}`].filter(Boolean).join(' · '),badge:s.locked ? 'Locked' : s.modified ? 'Prepared' : s.file === newest.file ? t('latest') : '',badgeClass:s.locked ? 'warn' : s.modified ? 'ok' : '',disabled:!!s.locked}; }),selected,'pickSlot',blocked());
+    const saveDd = dropdown('save',t('slots'),ddOrder(slots.filter(s=>!autoHidden(s)).sort((a,b)=>(saveLabel(b.file).fav ? 1 : 0) - (saveLabel(a.file).fav ? 1 : 0))).map(s=>{ const L = saveLabel(s.file); return {value:s.file,star:{on:!!L.fav,label:`${t(L.fav ? 'favRemove' : 'favAdd')}: ${L.name || s.subtitle || slotLabel(s.file)}`},title:(L.name || s.subtitle || s.file),titleClass:'slot-title',sub:[xbox() && isAuto(s) ? t('xoAutoTag') : '', L.name ? s.subtitle || s.file : '', slotMeta(s) || `${t('revision')} ${s.revision}`].filter(Boolean).join(' · '),badge:s.locked ? 'Locked' : s.modified ? 'Prepared' : s.file === newest.file ? t(xbox() ? 'xoStartTag' : 'latest') : '',badgeClass:s.locked ? 'warn' : s.modified ? 'ok' : '',disabled:!!s.locked}; }),selected,'pickSlot',blocked());
     let n = 0;
     // 2026-12-04, the owner: less scrolling. A long group (Ammo, Skills: more than 6 rows) starts folded to one line that
     // still says how many rows are full and how many are changed; one click opens it. Rows stay on the page when folded.
@@ -6102,7 +6122,8 @@
     });
   }
   const maskText = text => hideIp ? maskIp(text) : text;
-  const maskHtml = html => hideIp ? String(html).split(/(<[^>]*>)/).map(p => p.startsWith('<') ? p : maskIp(p)).join('') : html;
+  const maskHtml = html => hideIp || xboxOnly() ? String(html).split(/(<[^>]*>)/).map(p => p.startsWith('<') ? (xboxOnly() ? p.replace(TRIAL_PAREN, '') : p)
+    : xboxOnly() ? untrial(hideIp ? maskIp(p) : p) : maskIp(p)).join('') : html;   // 2026-12-15 Xbox edition: no Trial wording (untrial)
   function paint(html) {
     html = maskHtml(html);
     if (!MORPH || !root.firstChild) { root.innerHTML = html; return; }
@@ -6233,6 +6254,7 @@
     paint(`<div class="app-shell" style="--t:-${((Date.now() % 12000) / 1000).toFixed(2)}s"><div id="page-content" class="layout${PART === 'main' ? ' no-rail' : ''}" ${power || window.PopCard?.by() || shcDlg || window.CarEditor?.isOpen() ? 'inert' : ''}>${PART === 'main' ? '' : `<aside class="sidebar">${PART === 'side' ? '' : brand}${sideCards}<div class="side-foot">${power ? '' : topControls()}<span class="edition">${esc(t('version'))} <span class="mono">${esc(state?.version || '—')}</span></span></div></aside>`}${PHONE ? `<div class="phone-scrim" data-action="phoneMenu" aria-hidden="true"></div>` : ''}${PHONE ? fsSheet() : ''}<div class="content${noNet}${needsKey}">${PHONE && !power ? phoneBar(step) : ''}${power ? '' : mockPanel(false)}${power || xo ? '' : newsBar()}${power ? '' : acctBar()}${progressHead(step)}${quitError ? `<div class="banner" role="alert">${esc(t(quitError))}</div>` : ''}${networkBanner}${keyBox}${view && view !== 'accounts' && running() && !(view === 'friends' && frLive()) ? `<div class="banner info" role="status"><span>A task is still running.</span>${button('Back to task','closeView','small-btn')}</div>` : ''}${xo ? '' : subnetWarning(step)}<main class="main-card" ${enter}aria-labelledby="screen-title" aria-busy="${pending}">${body}</main><footer class="footer"><p class="foot-main">${esc(t(xo ? 'xoFooter' : 'footer'))}</p></footer></div></div>${power ? powerView() + mockPanel(true) : ''}${power || xo ? '' : whatsNewView() + discordWelcome() + membersView() + swapInfoView()}${power || xo ? '' : membersPop()}<div class="toasts" id="toasts" aria-live="polite">${toastsHtml()}</div><div class="screen-reader" role="status" aria-live="polite">${esc(exited || offline ? t(exited ? 'quitDone' : 'offline') : state ? (xo && state.job?.stage === 'ready_to_upload' ? t('xoReadyStage') : copy().stages[state.job?.stage]) || (xo ? xoSteps()[Math.max(1, step) - 1] : t('steps')[step]) : t('loading'))}</div></div><div id="win-root" ${power || shcDlg ? 'inert' : ''}>${studioView()}${rpView()}${scPickView()}${gpAddView()}</div><div id="pop-root" ${power || shcDlg ? 'inert' : ''}>${window.PopCard ? window.PopCard.html(outfitsHost()) : ''}</div><div id="shc-root">${shcDlg}</div>`);
     document.documentElement.lang = window.UI_LANGUAGES[lang].locale;
     document.documentElement.classList?.toggle('menu-open', PHONE && menuOpen && !power);
+    document.documentElement.classList?.toggle('no-trial', xboxOnly());   // 2026-12-15 the Xbox edition shows no Trial labels (styles.css)
     const live = running() && pctTarget !== null ? `${Math.round(pctTarget)}% · ` : running() ? '… ' : state?.job?.stage === 'uploaded' && state.job.status === 'done' ? '✓ ' : '';
     document.title = xboxOnly() ? `${live}GTA VI Save Editor · Xbox` : `${live}AstraXO · GTA VI Save Editor · ${t('subtitle')}`;   // 2026-12-14: no Astra XO name in the Xbox edition
     for (const id of open) { const el = document.getElementById(id); if (el) el.open = true; }

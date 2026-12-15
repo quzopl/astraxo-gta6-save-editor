@@ -20,6 +20,7 @@ What it does:
   before it counts. **Put back my original** restores the saves as they were when read.
 - Refuses to write while VODKA runs, and when the game saved again since the saves were read.
 - Marks the game's Autosave and warns you about it, and shows each save's % and time as the game's Load menu does.
+- Every feature is on, with no limits or counters, and the page shows no Trial labels.
 
 Screenshots:
 
