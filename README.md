@@ -50,6 +50,11 @@ Requirements:
 - Your own game files of the supported version, **v1.0.2.1** (the folder with `game_scarlett_master.exe`).
 - Python 3.12 or newer (to run from source).
 
+Download: get **GTA6SaveEditor-Xbox-win64.zip** from
+[Releases](https://github.com/quzopl/astraxo-gta6-save-editor/releases/latest), right-click it → **Extract All**, and
+open **GTA6SaveEditor.exe** in the extracted folder. No Python needed. The app keeps its settings and backups in the
+`GTA6SaveEditor` folder in your user folder.
+
 Start from source (in the project folder):
 
 ```powershell
@@ -58,7 +63,8 @@ py -3.12 -m venv .venv
 .venv\Scripts\python engine\main.py --open
 ```
 
-No keys are included: the save's encryption uses the game's own code, from your own game files, in a helper process.
+**No key or account needed.** The editor uses the save encryption built into your own game files
+(`game_scarlett_master.exe`), so no keys are shipped with it.
 
 The original PS5 editor is still inside. Start the editor with the environment variable `GSE_PS5=1` to use it.
 
